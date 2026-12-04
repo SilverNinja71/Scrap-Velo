@@ -98,6 +98,7 @@ export async function openDebugPanel(t: DebugTargets) {
   g.add(tuning.grapple, 'releaseBoost', 0, 15, 0.5);
   g.add(tuning.grapple, 'slingshotWindow', 0, 2, 0.05);
   g.add(tuning.grapple, 'slingshotMinTaut', 0, 1, 0.01).name('slingshot min taut (s)');
+  g.add(tuning.grapple, 'slingshotMinSweep', 0, 3, 0.05).name('slingshot min sweep (rad)');
   g.add(tuning.grapple, 'compliance', 0, 0.001, 0.00001);
   g.add(tuning.grapple, 'wrap').name('cable wrapping');
   g.add(tuning.grapple, 'wrapAutoFling').name('wrap auto-fling');

@@ -150,6 +150,53 @@ describe('the hook is swept against the arena every tick', () => {
   });
 });
 
+describe('direct-ray targeting needs a clear line to the rival', () => {
+  it('a rival half behind a wall: the reticle names what the hook really does, never the hidden rival', () => {
+    // The aim skims just over the x = 60 wall's top (y 10) and touches the rival's 1.2× sphere, but the line
+    // from the muzzle to the rival's centre runs into the wall.
+    for (const ry of [9.0, 9.4, 9.8]) {
+      const w = makeWorld();
+      placeBot(w, 0, [52, 10, 0]);
+      placeBot(w, 1, [62, ry, 0]);
+      w.bots[0].invuln = w.bots[1].invuln = 0;
+      const aim = new Vector3(1, 0, 0);
+      const t = w.grappleTarget(0, aim);
+      expect(t?.bot ?? NO_BOT, `y ${ry}`).toBe(NO_BOT);
+      const events = run(w, 30, (_t, i) => {
+        i[0].aim.copy(aim);
+        i[0].grapple = true;
+      });
+      const gs = w.bots[0].grapple;
+      expect(ofType(events, 'grappleFire')[0].targetBot, `y ${ry}`).toBe(NO_BOT);
+      expect(ofType(events, 'grappleLatch').filter((l) => l.targetBot === 1), `y ${ry}`).toEqual([]);
+      if (!t) {
+        // Nothing under the reticle: the shot flies out over the wall and comes back empty.
+        expect(ofType(events, 'grappleMiss'), `y ${ry}`).toHaveLength(1);
+      } else {
+        expect(gs.phase, `y ${ry}`).toBe('latched');
+        expect(gs.collider, `y ${ry}`).toBe(t.collider);
+      }
+    }
+  });
+
+  it('a rival fully exposed above the wall is still latched as a bot', () => {
+    const w = makeWorld();
+    placeBot(w, 0, [52, 10, 0]);
+    placeBot(w, 1, [62, 12, 0]);
+    w.bots[0].invuln = w.bots[1].invuln = 0;
+    const aim = aimAt(muzzle(w.bots[0]), w.bots[1].pos);
+    const t = w.grappleTarget(0, aim)!;
+    expect(t.kind).toBe('bot');
+    expect(t.bot).toBe(1);
+    run(w, 20, (_t, i) => {
+      i[0].aim.copy(aim);
+      i[0].grapple = true;
+    });
+    expect(w.bots[0].grapple.phase).toBe('latched');
+    expect(w.bots[0].grapple.targetBot).toBe(1);
+  });
+});
+
 describe('a latch never reaches past the grapple range', () => {
   const STEP_CAP = HARD_SPEED_CAP * DT;
 
@@ -182,19 +229,30 @@ describe('a latch never reaches past the grapple range', () => {
   });
 
   it('hooking a fleeing rival near max range misses or latches with no pop for either bot', () => {
-    for (const v of [10, 15, 20]) {
+    // The miss / latch boundary sits between 8 and 10 m/s with the default tuning: both outcomes are covered.
+    let latched = 0;
+    let missed = 0;
+    for (const v of [0, 5, 8, 10, 15, 20]) {
       const w = makeWorld(['strider', 'strider'], noGravityOrDrag);
       placeBot(w, 0, [0, 20, 0]);
       placeBot(w, 1, [0, 20, -45.5], [0, 0, -v]);
       let maxStep = 0;
-      run(w, TICK_RATE / 2, (_t, i) => {
+      // The cable takes the real gap as its length: one shorter than the gap would pop both bots together.
+      w.onType('grappleLatch', (e) => {
+        expect(e.length, `${v} m/s`).toBeGreaterThanOrEqual(w.bots[0].pos.distanceTo(w.bots[1].pos) - 1e-9);
+      });
+      const events = run(w, TICK_RATE / 2, (_t, i) => {
         i[0].grapple = true;
         i[0].aim.copy(aimAt(muzzle(w.bots[0]), w.bots[1].pos));
         for (const b of w.bots) maxStep = Math.max(maxStep, b.pos.distanceTo(b.prevPos));
       });
       for (const b of w.bots) maxStep = Math.max(maxStep, b.pos.distanceTo(b.prevPos));
       expect(maxStep, `${v} m/s`).toBeLessThanOrEqual(STEP_CAP);
+      latched += ofType(events, 'grappleLatch').length;
+      missed += ofType(events, 'grappleMiss').length;
     }
+    expect(latched).toBeGreaterThan(0);
+    expect(missed).toBeGreaterThan(0);
   });
 
   it('a target the reticle accepts at max range latches when nothing moves, even straight overhead', () => {

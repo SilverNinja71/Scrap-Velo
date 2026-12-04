@@ -123,12 +123,14 @@ describe('magnetic grapple', () => {
 
   it('release keeps the full velocity and adds the slingshot boost', () => {
     const w = makeWorld(['strider']);
-    placeBot(w, 0, [0, 10, 0], [30, 0, 0]);
+    placeBot(w, 0, [0, 22, 0], [30, 0, 0]);
     const bot = w.bots[0];
     bot.grapple.point.copy(ANCHOR);
     latch(w, bot);
-    // A real swing first: the boost needs the cable to have pulled (slingshotMinTaut).
-    run(w, TICK_RATE / 4, (_t, i) => (i[0].grapple = true));
+    // A real swing first: the boost needs the cable to have pulled (slingshotMinTaut) while the bot swung
+    // slingshotMinSweep round it.
+    run(w, TICK_RATE / 2, (_t, i) => (i[0].grapple = true));
+    expect(bot.grapple.swept).toBeGreaterThan(w.tuning.grapple.slingshotMinSweep);
     expect(bot.grapple.phase).toBe('latched');
     const before = bot.vel.clone();
     releaseGrapple(w, bot);
@@ -304,10 +306,13 @@ describe('RT is a hold: a press while the grapple cools down is kept', () => {
 });
 
 describe('the slingshot boost needs a real swing', () => {
-  /** A Strider hanging 10 m under the anchor at 20 m/s, latched; RT held for `holdTicks`, then let go. */
-  function swingAndLetGo(holdTicks: number) {
-    const w = makeWorld(['strider']);
-    placeBot(w, 0, [0, 20, 0], [20, 0, 0]);
+  /**
+   * A Strider hanging 4 m under the anchor at 25 m/s, latched; RT held for `holdTicks`, then let go. The
+   * short cable sweeps past slingshotMinSweep within 0.2 s, so the taut time is what decides.
+   */
+  function swingAndLetGo(holdTicks: number, tweak?: (t: Tuning) => void) {
+    const w = makeWorld(['strider'], tweak);
+    placeBot(w, 0, [0, 26, 0], [25, 0, 0]);
     const bot = w.bots[0];
     bot.grapple.point.copy(ANCHOR);
     latch(w, bot);
@@ -331,6 +336,47 @@ describe('the slingshot boost needs a real swing', () => {
     const swung = swingAndLetGo(minTicks);
     expect(swung.release.slingshot).toBe(true);
     expect(swung.bot.grapple.slingshot).toBeGreaterThan(0);
+  });
+
+  it('the boost also needs slingshotMinSweep radians swung round the cable, counted once per tick', () => {
+    // Long enough taut, but the sweep requirement raised past what 0.2 s on a 4 m cable at 25 m/s covers.
+    const minTicks = Math.round(defaultTuning().grapple.slingshotMinTaut * TICK_RATE);
+    const short = swingAndLetGo(minTicks, (t) => (t.grapple.slingshotMinSweep = 2));
+    expect(short.release.slingshot).toBe(false);
+    expect(short.bot.grapple.slingshot).toBe(0);
+    // Swept angle is tangential speed over radius: 25 / 4 rad/s with no gravity or drag.
+    const w = makeWorld(['strider'], (t) => {
+      noDrag(t);
+      t.movement.gravity = 0;
+    });
+    placeBot(w, 0, [0, 26, 0], [25, 0, 0]);
+    const bot = w.bots[0];
+    bot.grapple.point.copy(ANCHOR);
+    latch(w, bot);
+    run(w, 12, (_t, i) => (i[0].grapple = true));
+    // (Within a few percent: each tick measures after the bot has moved, slightly off the circle.)
+    expect(bot.grapple.swept / ((25 / 4) * 12 * DT)).toBeCloseTo(1, 1);
+    bot.hitstop = 5 * DT + 1e-9; // frozen: the clock stops
+    const before = bot.grapple.swept;
+    run(w, 5, (_t, i) => (i[0].grapple = true));
+    expect(bot.grapple.swept).toBe(before);
+  });
+
+  it('a slingshot released inside the last one\'s low-drag window gets only the run-down share of the boost', () => {
+    const w = makeWorld(['strider']);
+    placeBot(w, 0, [0, 22, 0], [30, 0, 0]);
+    const bot = w.bots[0];
+    const g = w.tuning.grapple;
+    bot.grapple.point.copy(ANCHOR);
+    latch(w, bot);
+    run(w, TICK_RATE / 2, (_t, i) => (i[0].grapple = true));
+    bot.grapple.slingshot = g.slingshotWindow * 0.75; // a quarter of the window has run down
+    const before = bot.vel.length();
+    releaseGrapple(w, bot);
+    const ev = ofType(w.events, 'grappleRelease').pop()!;
+    expect(ev.slingshot).toBe(true);
+    expect(bot.vel.length()).toBeCloseTo(before + g.releaseBoost * 0.25, 6);
+    expect(bot.grapple.slingshot).toBe(g.slingshotWindow);
   });
 
   it('taut time counts every swinging tick and stops while the bot is frozen', () => {
@@ -394,6 +440,36 @@ describe('the slingshot boost needs a real swing', () => {
     expect(rel[0].slingshot).toBe(true);
     expect(before).toBeGreaterThan(25);
     expect(rel[0].speedMph).toBeCloseTo(toMph(before + w.tuning.grapple.releaseBoost), 6);
+  });
+});
+
+describe('pumping one anchor does not stack the slingshot', () => {
+  /** A Strider starting at rest 16 m out from the anchor; RT held, or pumped as soon as the boost is allowed. */
+  function peak(pump: boolean) {
+    const w = makeWorld(['strider']);
+    placeBot(w, 0, [16, 30, 0]);
+    const bot = w.bots[0];
+    const g = w.tuning.grapple;
+    let p = 0;
+    let slingshots = 0;
+    w.onType('grappleRelease', (e) => e.slingshot && slingshots++);
+    run(w, TICK_RATE * 6, (_t, i) => {
+      i[0].aim.copy(aimAt(muzzle(bot), ANCHOR));
+      i[0].grapple = !(
+        pump &&
+        bot.grapple.phase === 'latched' &&
+        bot.grapple.tautTime >= g.slingshotMinTaut &&
+        bot.vel.length() >= g.releaseBoostMinSpeed
+      );
+      p = Math.max(p, bot.vel.length());
+    });
+    return { mph: toMph(p), slingshots, heat: bot.heat };
+  }
+
+  it('letting go the moment 0.2 s of taut cable allows it cannot beat a held swing by much', () => {
+    const held = peak(false);
+    const pumped = peak(true);
+    expect(pumped.mph).toBeLessThan(held.mph * 1.2);
   });
 });
 

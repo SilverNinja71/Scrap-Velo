@@ -1027,7 +1027,8 @@ const endVel = new Vector3();
  * One XPBD pass of the wrapped cable (grapple.ts solveTether hands over when there are pivots): the
  * pulley C = dA + dB + fixedLength - length on the free end(s), with solveTether's weights (an end in
  * hit-stop or on a rail does not move) and its frozen-end velocity rule (cableEndVel). `measureTaut`
- * (World.step's first pass) counts the slingshot's taut time once per tick, over the whole path.
+ * (World.step's first pass) counts the slingshot's taut time once per tick, over the whole path, and its
+ * swept angle round the owner-side pivot.
  */
 export function solveWrapped(w: World, bot: Bot, measureTaut = false): void {
   const gs = bot.grapple;
@@ -1044,7 +1045,15 @@ export function solveWrapped(w: World, bot: Bot, measureTaut = false): void {
     dB = nB.length();
   }
   const path = dA + dB + gs.fixedLength;
-  if (measureTaut && bot.hitstop <= 0 && path >= gs.length - TAUT_TOLERANCE) gs.tautTime += DT;
+  if (measureTaut && bot.hitstop <= 0 && path >= gs.length - TAUT_TOLERANCE) {
+    gs.tautTime += DT;
+    // Swept angle round the owner-side pivot (which stands still), as solveTether counts it round its anchor.
+    if (dA > 1e-6) {
+      cableEndVel(bot, endVel);
+      const vr = endVel.dot(nA) / dA;
+      gs.swept += (Math.sqrt(Math.max(0, endVel.lengthSq() - vr * vr)) / dA) * DT;
+    }
+  }
   const C = path - gs.length;
   if (C <= 0) return;
   if (dA > 1e-6) nA.multiplyScalar(1 / dA);

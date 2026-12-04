@@ -63,6 +63,12 @@ export interface GrappleState {
    */
   tautTime: number;
   /**
+   * Radians the bot has swung round its cable's swing point since the latch (tangential speed over cable
+   * radius, summed on the same ticks as tautTime). The slingshot also needs `grapple.slingshotMinSweep` of
+   * it: pumping RT on one anchor the moment the cable has pulled for 0.2 s is not a swing.
+   */
+  swept: number;
+  /**
    * Where a latched cable bends round arena geometry, anchor end first (cableWrap.ts). Empty for a
    * straight cable, which runs the original straight-cable code untouched.
    */
@@ -267,6 +273,7 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
       slingshot: 0,
       queued: false,
       tautTime: 0,
+      swept: 0,
       pivots: [],
       fixedLength: 0,
       clearA: new Vector3(),

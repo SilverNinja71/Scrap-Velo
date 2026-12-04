@@ -1432,12 +1432,12 @@ describe('W21 query budget: four bots wound round the reactor', () => {
 });
 
 // ------------------------------------------------------------------------------------------- adaptations
-
 describe('wrapped cables keep the audit rules', () => {
   it('a wrapped swing counts taut time once a tick and earns the slingshot only after 0.2 s', () => {
     const minTicks = Math.round(defaultTuning().grapple.slingshotMinTaut * TICK_RATE);
     for (const hold of [minTicks - 4, minTicks]) {
-      const { w, bot } = tetherball(undefined, 0, 0);
+      // The taut-time gate alone (the swept-angle gate has its own test below).
+      const { w, bot } = tetherball((t) => (t.grapple.slingshotMinSweep = 0), 0, 0);
       runE(w, hold, holdRT);
       expect(bot.grapple.pivots.length).toBe(1);
       expect(bot.grapple.tautTime).toBeCloseTo(hold * DT, 9);
@@ -1447,6 +1447,23 @@ describe('wrapped cables keep the audit rules', () => {
       expect(rel[0].slingshot, `${hold} ticks`).toBe(hold >= minTicks);
       expect(rel[0].fling).toBe(false);
     }
+  });
+
+  it('a wrapped swing counts its swept angle round the pivot and earns the slingshot only past slingshotMinSweep', () => {
+    const minSweep = defaultTuning().grapple.slingshotMinSweep;
+    let last = 0;
+    for (const hold of [24, 48, 60, 90]) {
+      const { w, bot } = tetherball(undefined, 0, 0);
+      runE(w, hold, holdRT);
+      expect(bot.grapple.pivots.length).toBeGreaterThan(0);
+      const swept = bot.grapple.swept;
+      expect(swept).toBeGreaterThan(last);
+      last = swept;
+      const rel = ofType(runE(w, 1), 'grappleRelease');
+      expect(rel).toHaveLength(1);
+      expect(rel[0].slingshot, `${hold} ticks, ${swept.toFixed(2)} rad`).toBe(swept >= minSweep);
+    }
+    expect(last).toBeGreaterThan(minSweep);
   });
 
   it('a frozen rival at the end of a wrapped cable does not yank the owner with its stale velocity', () => {

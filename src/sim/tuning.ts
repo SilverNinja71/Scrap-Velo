@@ -54,6 +54,17 @@ export interface Tuning {
      * that a quick hook-turn round a post still counts.
      */
     slingshotMinTaut: number;
+    /**
+     * Radians the bot must have swung round the cable since the latch (grapple.swept) for a release to
+     * count as a slingshot. A held pendulum from horizontal to the bottom sweeps 1.57 and a hook-turn round
+     * a post about that, but re-latching one anchor every 0.2 s to farm the boost sweeps far less.
+     */
+    slingshotMinSweep: number;
+    /**
+     * Seconds of reduced drag after a slingshot. A slingshot released while the last one's window is still
+     * open gets only the boost share the window has run down (1 − left / window), so chained releases
+     * cannot stack the boost faster than real swings allow.
+     */
     slingshotWindow: number;
     slingshotDragScale: number;
     cooldown: number;
@@ -225,6 +236,7 @@ export function defaultTuning(): Tuning {
       releaseBoost: 4,
       releaseBoostMinSpeed: 14,
       slingshotMinTaut: 0.2,
+      slingshotMinSweep: 1,
       slingshotWindow: 0.6,
       slingshotDragScale: 0.25,
       cooldown: 0.2,
