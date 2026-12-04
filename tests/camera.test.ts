@@ -2,7 +2,8 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { CameraRig } from '../src/render/cameraRig';
 import { NO_BOT } from '../src/sim/constants';
-import type { World } from '../src/sim/world';
+import { World } from '../src/sim/world';
+import { scrapyardGreybox } from '../src/arenas/scrapyardGreybox';
 import { makeWorld, placeBot } from './helpers';
 
 /** Player at the origin facing -Z with the rig settled behind it. */
@@ -76,5 +77,45 @@ describe('camera matrices (hud-stale-camera-matrix)', () => {
       const drawTime = projected(rig, w.bots[1].pos);
       expect(hudTime.distanceTo(drawTime)).toBeLessThan(1e-9);
     }
+  });
+});
+
+describe('camera wall probe (camera-low-wall-occlusion)', () => {
+  it('on every greybox spawn the camera sits inside the guardrail, with a clear view of the bot', () => {
+    for (let i = 0; i < 8; i++) {
+      const w = new World(scrapyardGreybox());
+      const bot = w.addBot('strider', i);
+      const rig = new CameraRig(16 / 9);
+      rig.yaw = bot.yaw;
+      for (let f = 0; f < 60; f++) rig.update(1 / 60, w, 0, bot.pos);
+      const cam = rig.camera.position;
+      // Guardrail inner face is at r = 35.0; the camera must not be behind it.
+      expect(Math.hypot(cam.x, cam.z), `spawn ${i}`).toBeLessThan(35);
+      // Nothing between the camera and the bot's body, nor just below it.
+      for (const dy of [0, -0.5]) {
+        const to = bot.pos.clone().setY(bot.pos.y + dy).sub(cam);
+        const d = to.length();
+        expect(w.raycast(cam, to.normalize(), d - 0.6), `spawn ${i}, dy ${dy}`).toBeNull();
+      }
+    }
+  });
+
+  it('pulls in at once and eases back out once the wall is gone', () => {
+    const { w, rig } = setup(1);
+    const free = rig.camera.position.distanceTo(w.bots[0].pos);
+    // The test floor's pillar is elsewhere; drop a bot-height wall right behind the player via a barrier.
+    placeBot(w, 0, [0, 1.1, -57]); // barrier face at z = -59.7 is ahead; turn round so it is behind
+    rig.yaw = Math.PI;
+    rig.update(1 / 60, w, 0, w.bots[0].pos);
+    for (let f = 0; f < 5; f++) rig.update(1 / 60, w, 0, w.bots[0].pos);
+    const near = rig.camera.position.distanceTo(w.bots[0].pos);
+    expect(near).toBeLessThan(free - 3);
+    expect(rig.camera.position.z).toBeGreaterThan(-59.7);
+    placeBot(w, 0, [0, 1.1, 0]);
+    rig.update(1 / 60, w, 0, w.bots[0].pos);
+    const justAfter = rig.camera.position.distanceTo(w.bots[0].pos);
+    expect(justAfter).toBeLessThan(free - 1); // no pop back out
+    for (let f = 0; f < 180; f++) rig.update(1 / 60, w, 0, w.bots[0].pos);
+    expect(rig.camera.position.distanceTo(w.bots[0].pos)).toBeCloseTo(free, 1);
   });
 });
