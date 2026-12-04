@@ -38,10 +38,12 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
   const hs = hv.length();
 
   if (bot.grounded && bot.hitstun <= 0) {
+    const maxS = p.maxGroundSpeed;
     if (moveAmt < 0.05) {
-      hv.multiplyScalar(Math.exp(-m.groundFriction * 0.45 * DT));
+      // Crisp stop at walking speed; above top speed the bot skids so landing
+      // from a slingshot keeps its momentum.
+      hv.multiplyScalar(Math.exp(-(hs > maxS ? m.groundSkid : m.groundFriction) * DT));
     } else {
-      const maxS = p.maxGroundSpeed;
       // Above top speed, steer without bleeding momentum (landing from a slingshot).
       const targetSpeed = hs > maxS ? hs : maxS * moveAmt;
       desired.copy(move).normalize().multiplyScalar(targetSpeed);
@@ -50,7 +52,7 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
       const dl = tmp.length();
       if (dl > maxDv) tmp.multiplyScalar(maxDv / dl);
       hv.add(tmp);
-      if (hs > maxS) hv.multiplyScalar(Math.exp(-1.5 * DT));
+      if (hs > maxS) hv.multiplyScalar(Math.exp(-m.groundSkid * DT));
     }
     bot.vel.x = hv.x;
     bot.vel.z = hv.z;

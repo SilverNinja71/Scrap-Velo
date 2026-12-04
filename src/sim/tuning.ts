@@ -9,7 +9,10 @@ export interface Tuning {
   movement: {
     gravity: number;
     groundAccel: number;
+    /** No-input stopping rate at walking speed (1/s). */
     groundFriction: number;
+    /** Speed bleed on the ground above top speed (1/s). */
+    groundSkid: number;
     airAccel: number;
     /** Quadratic drag coefficient (a = k * v^2). */
     airDragQuadratic: number;
@@ -130,7 +133,8 @@ export function defaultTuning(): Tuning {
     movement: {
       gravity: 22,
       groundAccel: 70,
-      groundFriction: 9,
+      groundFriction: 6,
+      groundSkid: 1.2,
       airAccel: 24,
       airDragQuadratic: 0.0024,
       airDragLinear: 0.04,

@@ -1,0 +1,244 @@
+import {
+  AdditiveBlending,
+  BoxGeometry,
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
+  Group,
+  IcosahedronGeometry,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  SphereGeometry,
+  Vector3,
+  type Object3D,
+} from 'three';
+import { profileOf, type Bot } from '../sim/bot';
+import { muzzle } from '../sim/grapple';
+import { CHASSIS_COLORS, PALETTE } from './palette';
+
+/**
+ * Placeholder procedural bot (Section 3.1 swaps in Blender meshes). Shows
+ * every gameplay state a judge must read: chassis damage stages, thruster
+ * heat colour, parry field, cable and mace. Zero-rig: banking, pitch and
+ * recoil are procedural springs.
+ */
+const UP = new Vector3(0, 1, 0);
+const heatCool = new Color(PALETTE.heatCool);
+const heatWarm = new Color(PALETTE.heatWarm);
+const heatHot = new Color(PALETTE.heatHot);
+
+export class BotView {
+  readonly root = new Group();
+  readonly body = new Group();
+  private pauldrons: Mesh[] = [];
+  private core: Mesh;
+  private coreMat: MeshBasicMaterial;
+  private nozzleMat: MeshBasicMaterial;
+  private flames: Mesh[] = [];
+  private flameMat: MeshBasicMaterial;
+  private visorMat: MeshBasicMaterial;
+  private parry: Mesh;
+  private parryMat: MeshBasicMaterial;
+  readonly maceHead: Mesh;
+  private maceMat: MeshStandardMaterial;
+  private chain: Mesh;
+  private cable: Mesh;
+  private cableMat: MeshBasicMaterial;
+  private hook: Mesh;
+  private archetype: string;
+
+  private bank = 0;
+  private tilt = 0;
+  private lastVel = new Vector3();
+  private time = Math.random() * 10;
+  private parryFlash = 0;
+
+  readonly renderPos = new Vector3();
+  readonly renderMace = new Vector3();
+
+  constructor(bot: Bot) {
+    this.archetype = bot.archetype;
+    const r = profileOf(bot).radius;
+    const colors = CHASSIS_COLORS[bot.archetype];
+    const bodyMat = new MeshStandardMaterial({ color: colors.body, roughness: 0.7, metalness: 0.05 });
+    const accentMat = new MeshStandardMaterial({ color: colors.accent, roughness: 0.65, metalness: 0.05 });
+    const frameMat = new MeshStandardMaterial({ color: 0x55595f, roughness: 0.6, metalness: 0.1 });
+    this.visorMat = new MeshBasicMaterial({ color: PALETTE.visor });
+
+    const box = (w: number, h: number, d: number, mat: MeshStandardMaterial | MeshBasicMaterial, x: number, y: number, z: number) => {
+      const m = new Mesh(new BoxGeometry(w * r, h * r, d * r), mat);
+      m.position.set(x * r, y * r, z * r);
+      m.castShadow = true;
+      this.body.add(m);
+      return m;
+    };
+
+    // Archetype silhouettes: Valkyrie slim, Anvil blocky.
+    const bulk = bot.archetype === 'anvil' ? 1.15 : bot.archetype === 'valkyrie' ? 0.85 : 1;
+    box(1.3 * bulk, 1.1, 0.95, bodyMat, 0, 0.1, 0);
+    box(0.9 * bulk, 0.35, 0.8, accentMat, 0, -0.55, 0.05);
+    box(0.85, 0.32, 0.12, this.visorMat, 0, 0.42, -0.5);
+    box(1.0, 0.2, 0.7, accentMat, 0, 0.72, 0);
+    // Inner frame struts, exposed when pauldrons shear off.
+    box(0.15, 0.6, 0.6, frameMat, 0.72 * bulk, 0.35, 0);
+    box(0.15, 0.6, 0.6, frameMat, -0.72 * bulk, 0.35, 0);
+    this.pauldrons.push(box(0.45, 0.45, 0.8, accentMat, 0.85 * bulk, 0.45, 0));
+    this.pauldrons.push(box(0.45, 0.45, 0.8, accentMat, -0.85 * bulk, 0.45, 0));
+    // Legs and grapple launcher.
+    box(0.3, 0.5, 0.35, frameMat, 0.35, -0.8, 0);
+    box(0.3, 0.5, 0.35, frameMat, -0.35, -0.8, 0);
+    const launcher = new Mesh(new CylinderGeometry(0.13 * r, 0.16 * r, 0.7 * r, 10), frameMat);
+    launcher.rotation.x = Math.PI / 2;
+    launcher.position.set(-0.95 * bulk * r, 0.05 * r, -0.2 * r);
+    this.body.add(launcher);
+
+    this.coreMat = new MeshBasicMaterial({ color: 0xffa040 });
+    this.core = new Mesh(new SphereGeometry(0.28 * r, 12, 8), this.coreMat);
+    this.core.position.set(0, 0.15 * r, -0.42 * r);
+    this.body.add(this.core);
+
+    this.nozzleMat = new MeshBasicMaterial({ color: PALETTE.heatCool });
+    this.flameMat = new MeshBasicMaterial({ color: PALETTE.heatCool, transparent: true, opacity: 0.7, blending: AdditiveBlending, depthWrite: false });
+    for (const sx of [-1, 1]) {
+      const noz = new Mesh(new CylinderGeometry(0.11 * r, 0.15 * r, 0.3 * r, 10), this.nozzleMat);
+      noz.rotation.x = Math.PI / 2;
+      noz.position.set(sx * 0.32 * r, -0.05 * r, 0.55 * r);
+      this.body.add(noz);
+      const flame = new Mesh(new ConeGeometry(0.11 * r, 1.0 * r, 10, 1, true), this.flameMat);
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.set(sx * 0.32 * r, -0.05 * r, 1.15 * r);
+      this.body.add(flame);
+      this.flames.push(flame);
+    }
+
+    this.parryMat = new MeshBasicMaterial({ color: 0x8fe9ff, transparent: true, opacity: 0.25, blending: AdditiveBlending, depthWrite: false });
+    this.parry = new Mesh(new SphereGeometry(1.7 * r, 20, 14), this.parryMat);
+    this.parry.visible = false;
+
+    this.root.add(this.body, this.parry);
+
+    const p = profileOf(bot);
+    this.maceMat = new MeshStandardMaterial({ color: 0x8a9098, roughness: 0.45, metalness: 0.15, emissive: new Color(0) });
+    this.maceHead = new Mesh(new IcosahedronGeometry(p.maceRadius, 1), this.maceMat);
+    this.maceHead.castShadow = true;
+    this.chain = new Mesh(new CylinderGeometry(0.05, 0.05, 1, 5), frameMat);
+    this.cableMat = new MeshBasicMaterial({ color: 0xbfe9ff });
+    this.cable = new Mesh(new CylinderGeometry(0.04, 0.04, 1, 5), this.cableMat);
+    this.hook = new Mesh(new ConeGeometry(0.22, 0.5, 8), this.cableMat);
+  }
+
+  addTo(parent: Object3D): void {
+    parent.add(this.root, this.maceHead, this.chain, this.cable, this.hook);
+  }
+
+  dispose(parent: Object3D): void {
+    parent.remove(this.root, this.maceHead, this.chain, this.cable, this.hook);
+  }
+
+  get archetypeId(): string {
+    return this.archetype;
+  }
+
+  flashParry(): void {
+    this.parryFlash = 0.25;
+  }
+
+  /** `renderPosOf` gives other bots' interpolated positions (cable ends). */
+  update(bot: Bot, alpha: number, dt: number, renderPosOf: (id: number) => Vector3 | null): void {
+    this.time += dt;
+    const visible = !bot.out;
+    for (const o of [this.root, this.maceHead, this.chain]) o.visible = visible;
+    if (!visible) {
+      this.cable.visible = this.hook.visible = false;
+      return;
+    }
+
+    this.renderPos.lerpVectors(bot.prevPos, bot.pos, bot.hitstop > 0 ? 1 : alpha);
+    this.root.position.copy(this.renderPos);
+
+    // Procedural springs: bank into turns, pitch with speed.
+    const acc = this.lastVel.subVectors(bot.vel, this.lastVel).multiplyScalar(dt > 0 ? 1 / dt : 0);
+    const rightX = Math.cos(bot.yaw);
+    const rightZ = -Math.sin(bot.yaw);
+    const lat = acc.x * rightX + acc.z * rightZ;
+    const speed = Math.hypot(bot.vel.x, bot.vel.z);
+    const k = 1 - Math.exp(-8 * dt);
+    this.bank += (Math.max(-0.6, Math.min(0.6, -lat * 0.012)) - this.bank) * k;
+    this.tilt += (Math.max(-0.5, Math.min(0.1, -speed * 0.012)) - this.tilt) * k;
+    this.lastVel.copy(bot.vel);
+    this.body.rotation.set(this.tilt, bot.yaw, this.bank, 'YXZ');
+
+    // Chassis damage stages (Overview §3).
+    const inst = bot.instability;
+    for (const p of this.pauldrons) p.visible = inst < 50;
+    this.core.visible = inst >= 100;
+    if (this.core.visible) {
+      const flick = inst >= 150 ? 0.6 + 0.4 * Math.sin(this.time * 40) : 0.85 + 0.15 * Math.sin(this.time * 6);
+      this.coreMat.color.setRGB(1 * flick, 0.55 * flick, 0.2 * flick);
+    }
+    this.visorMat.color.set(bot.hitstun > 0 ? 0xff4040 : bot.overheat > 0 ? 0xffb020 : PALETTE.visor);
+
+    // Thruster colour: cyan → amber → red with heat; dead grey when stalled.
+    const h = bot.heat / 100;
+    const c = this.nozzleMat.color;
+    if (bot.overheat > 0) c.setRGB(0.25 + 0.2 * Math.sin(this.time * 30), 0.06, 0.04);
+    else if (h < 0.5) c.copy(heatCool).lerp(heatWarm, h * 2);
+    else c.copy(heatWarm).lerp(heatHot, (h - 0.5) * 2);
+    this.flameMat.color.copy(c);
+    const thrust = bot.overheat > 0 ? 0 : Math.min(1, (bot.prevIntent.jet ? 0.8 : 0) + speed / 50 + (bot.jetHeld > 0 ? 0.3 : 0));
+    for (const f of this.flames) {
+      f.visible = thrust > 0.05;
+      f.scale.set(1, 0.4 + thrust * (0.9 + 0.2 * Math.sin(this.time * 50)), 1);
+    }
+
+    // Parry field.
+    this.parryFlash = Math.max(0, this.parryFlash - dt);
+    this.parry.visible = bot.parryTimer > 0 || this.parryFlash > 0;
+    this.parryMat.opacity = this.parryFlash > 0 ? 0.6 * (this.parryFlash / 0.25) + 0.15 : 0.22;
+    this.root.visible = !(bot.invuln > 0 && Math.floor(this.time * 40) % 2 === 0);
+
+    // Mace head and chain.
+    this.renderMace.lerpVectors(bot.mace.prevPos, bot.mace.pos, bot.hitstop > 0 ? 1 : alpha);
+    this.maceHead.position.copy(this.renderMace);
+    this.maceHead.rotation.x += dt * (bot.mace.phase === 'swing' ? 25 : 2);
+    const charging = bot.mace.phase === 'charging';
+    const glow = bot.mace.phase === 'swing' ? 0.9 : charging ? 0.3 + bot.mace.charge * 0.7 : 0;
+    this.maceMat.emissive.setRGB(glow, glow * 0.45, glow * 0.1);
+    const hand = new Vector3(
+      this.renderPos.x + Math.cos(bot.yaw) * profileOf(bot).radius * 0.8,
+      this.renderPos.y + profileOf(bot).radius * 0.1,
+      this.renderPos.z - Math.sin(bot.yaw) * profileOf(bot).radius * 0.8,
+    );
+    stretch(this.chain, hand, this.renderMace);
+
+    // Grapple cable.
+    const gs = bot.grapple;
+    const show = gs.phase !== 'none';
+    this.cable.visible = this.hook.visible = show;
+    if (show) {
+      const from = muzzle(bot, new Vector3()).add(this.renderPos).sub(bot.pos);
+      const to = gs.phase === 'latched' ? (gs.targetBot >= 0 ? (renderPosOf(gs.targetBot) ?? gs.point) : gs.point) : gs.hookPos;
+      stretch(this.cable, from, to);
+      this.cableMat.color.set(gs.phase === 'latched' ? 0x9fe8ff : 0xe0f6ff);
+      this.hook.position.copy(to);
+      const d = new Vector3().subVectors(to, from).normalize();
+      this.hook.quaternion.setFromUnitVectors(UP, d);
+    }
+  }
+}
+
+const mid = new Vector3();
+const dir = new Vector3();
+
+/** Orients a unit-height cylinder between two points. */
+function stretch(m: Mesh, a: Vector3, b: Vector3): void {
+  dir.subVectors(b, a);
+  const len = dir.length();
+  m.visible = len > 0.01;
+  if (!m.visible) return;
+  mid.addVectors(a, b).multiplyScalar(0.5);
+  m.position.copy(mid);
+  m.scale.set(1, len, 1);
+  m.quaternion.setFromUnitVectors(UP, dir.multiplyScalar(1 / len));
+}
