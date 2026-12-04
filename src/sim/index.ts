@@ -11,4 +11,12 @@ export * from './arena';
 export * from './bot';
 export { computeHit, defenseAction, impactSpeed, launchDirection, ringOutCredit } from './combat';
 export { findGrappleTarget, grappleRange, muzzle, anchorOf, isTetheredByEnemy, type GrappleTarget } from './grapple';
+export {
+  cableSwingCenter,
+  cableFreeLength,
+  cablePolyline,
+  cableWrapStats,
+  resetCableWrapStats,
+  MAX_PIVOTS,
+} from './cableWrap';
 export { World, type WorldSnapshot } from './world';

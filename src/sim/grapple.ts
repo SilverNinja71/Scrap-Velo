@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import type { RayHit } from './arena';
-import { profileOf, type Bot } from './bot';
+import { cableEndVel, profileOf, type Bot } from './bot';
+import { clearWrap, latchLengthWrapped, reelWrapped, solveWrapped, wrapOnLatch, WRAP_DROP } from './cableWrap';
 import { DT, NO_BOT, toMph } from './constants';
 import { raySphere } from './collision';
 import { detachRail } from './heat';
@@ -27,8 +28,10 @@ import type { World } from './world';
  *    cable taut for slingshotMinTaut) it adds a small slingshot boost and a
  *    window of reduced drag.
  *
- * Cable wrapping (a later cableWrap.ts) builds on sweepHook, latchReach and
- * cableEndVel; everything here treats the cable as one straight segment.
+ * Cable wrapping (cableWrap.ts) bends a latched cable round arena geometry.
+ * Everything here treats the cable as one straight segment; with pivots on the
+ * cable, latch, applyReel and solveTether hand over to cableWrap (dispatch
+ * only: a straight cable runs exactly this code).
  */
 
 export type GrappleTargetKind = 'bot' | 'anchor' | 'surface';
@@ -167,6 +170,11 @@ export function fireGrapple(w: World, bot: Bot, aim: Vector3, lockTarget: number
     gs.collider = -2;
     gs.point.copy(gs.hookPos).addScaledVector(aim, grappleRange(w, bot));
   }
+  // The cable as fired, verified clear by targeting and the hook sweep: the latch sweeps it from here.
+  clearWrap(gs);
+  muzzle(bot, gs.clearA);
+  gs.clearB.copy(gs.point);
+  gs.anchorQ.copy(gs.point);
   gs.tautTime = 0;
   if (counter) bot.counterTimer = 0;
   w.emit({ type: 'grappleFire', bot: bot.id, targetBot: gs.targetBot, point: gs.point.clone() });
@@ -251,6 +259,7 @@ export function missGrapple(w: World, bot: Bot): void {
   gs.targetBot = NO_BOT;
   gs.collider = -1;
   gs.cooldown = w.tuning.grapple.cooldown;
+  clearWrap(gs);
   w.emit({ type: 'grappleMiss', bot: bot.id });
 }
 
@@ -260,14 +269,8 @@ const vt = new Vector3();
 const side = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
-/**
- * The frozen-end velocity rule: how fast a bot at the end of a cable really moves. A bot in hit-stop is
- * frozen in place, so 0, whatever velocity it stores for when the freeze ends (a parry recoil, its speed
- * before the hit). A grinding bot is kinematic and really moves at its stored rail velocity, so that counts.
- */
-export function cableEndVel(b: Bot, out: Vector3): Vector3 {
-  return b.hitstop > 0 ? out.set(0, 0, 0) : out.copy(b.vel);
-}
+/** The frozen-end velocity rule now lives in bot.ts, shared with the wrapped cable (cableWrap.ts). */
+export { cableEndVel };
 
 /** Anchor position and velocity of the cable's far end (a frozen rival stands still: cableEndVel). */
 export function anchorOf(w: World, bot: Bot, outPos: Vector3, outVel?: Vector3): Bot | null {
@@ -285,19 +288,29 @@ export function anchorOf(w: World, bot: Bot, outPos: Vector3, outVel?: Vector3):
 
 const anchorPos = new Vector3();
 const anchorVel = new Vector3();
+const swingPos = new Vector3();
 
 export function latch(w: World, bot: Bot): void {
   const g = w.tuning.grapple;
   const gs = bot.grapple;
+  // The cable may have crossed geometry while the hook flew: it starts wrapped round it (cableWrap.ts).
+  if (wrapOnLatch(w, bot) === WRAP_DROP) return missGrapple(w, bot);
   gs.phase = 'latched';
   gs.tautTime = 0;
   bot.launched = false; // Swinging on a cable is control taken back: it ends a launch.
   anchorOf(w, bot, anchorPos, anchorVel);
-  n.subVectors(bot.pos, anchorPos);
+  // A wrapped cable swings the bot round its owner-side pivot, which stands still.
+  const k = gs.pivots.length;
+  if (k > 0) {
+    swingPos.copy(gs.pivots[k - 1].b);
+    anchorVel.set(0, 0, 0);
+  } else swingPos.copy(anchorPos);
+  n.subVectors(bot.pos, swingPos);
   const dist = n.length();
-  // The real distance, not clamped to range: the hook only gets here within latchReach, and a cable
-  // shorter than the gap would yank the bot (or both bots) in by the difference in one tick.
-  gs.length = Math.max(g.minLength, dist);
+  // The real distance (wrapped: the real path), not clamped to range: the hook only gets here within
+  // latchReach, and a cable shorter than the gap would yank the bot (or both bots) in by the difference
+  // in one tick.
+  gs.length = k === 0 ? Math.max(g.minLength, dist) : latchLengthWrapped(w, bot, dist);
   if (bot.rail.id >= 0) detachRail(w, bot);
 
   if (dist > 1e-3) {
@@ -325,10 +338,16 @@ export function latch(w: World, bot: Bot): void {
   w.emit({ type: 'grappleLatch', bot: bot.id, targetBot: gs.targetBot, point: anchorPos.clone(), length: gs.length });
 }
 
-export function releaseGrapple(w: World, bot: Bot, allowSlingshot = true): void {
+/**
+ * Ends the cable. A latched one keeps the bot's velocity; `allowSlingshot` false (forced releases)
+ * never boosts. `fling` marks a tetherball release made by the cable wrap (grappleRelease.fling); it
+ * goes through the same slingshot gate as RT.
+ */
+export function releaseGrapple(w: World, bot: Bot, allowSlingshot = true, fling = false): void {
   const g = w.tuning.grapple;
   const gs = bot.grapple;
   if (gs.phase === 'none') return;
+  clearWrap(gs);
   if (gs.phase === 'flying') {
     gs.phase = 'none';
     gs.targetBot = NO_BOT;
@@ -349,7 +368,7 @@ export function releaseGrapple(w: World, bot: Bot, allowSlingshot = true): void 
   gs.targetBot = NO_BOT;
   gs.collider = -1;
   gs.cooldown = g.cooldown;
-  w.emit({ type: 'grappleRelease', bot: bot.id, speedMph: toMph(bot.vel.length()), slingshot });
+  w.emit({ type: 'grappleRelease', bot: bot.id, speedMph: toMph(bot.vel.length()), slingshot, fling });
 }
 
 /**
@@ -364,6 +383,7 @@ export function releaseGrapple(w: World, bot: Bot, allowSlingshot = true): void 
 export function applyReel(w: World, bot: Bot, reel: number): void {
   const gs = bot.grapple;
   if (gs.phase !== 'latched' || reel === 0 || gs.winchStun > 0) return;
+  if (gs.pivots.length) return reelWrapped(w, bot, reel);
   const g = w.tuning.grapple;
   const p = profileOf(bot);
   const other = anchorOf(w, bot, anchorPos, anchorVel);
@@ -404,6 +424,7 @@ const otherVel = new Vector3();
 export function solveTether(w: World, bot: Bot, measureTaut = false): void {
   const gs = bot.grapple;
   if (gs.phase !== 'latched') return;
+  if (gs.pivots.length) return solveWrapped(w, bot, measureTaut);
   const other = gs.targetBot !== NO_BOT ? w.bots[gs.targetBot] : null;
   if (other) otherPos.copy(other.pos);
   else otherPos.copy(gs.point);
@@ -445,6 +466,7 @@ export function snapCablesOn(w: World, defender: Bot): number[] {
       gs.targetBot = NO_BOT;
       gs.collider = -1;
       gs.winchStun = w.tuning.defense.empWinchStun;
+      clearWrap(gs);
       cut.push(o.id);
     }
   }

@@ -9,7 +9,19 @@ export type SimEvent =
   | { type: 'grappleFire'; bot: number; targetBot: number; point: Vector3 }
   | { type: 'grappleLatch'; bot: number; targetBot: number; point: Vector3; length: number }
   | { type: 'grappleMiss'; bot: number }
-  | { type: 'grappleRelease'; bot: number; speedMph: number; slingshot: boolean }
+  /**
+   * A latched cable ended with the bot keeping its velocity: RT let go, or the sim let go for it.
+   * `slingshot`: the boost and low-drag window were granted (a real swing). `fling`: a tetherball
+   * release, the cable wound out round a pillar or post (cableWrap.ts); false for every other release.
+   * Releases the player did not ask for that are not flings (range overflow, knock-offs, barrier breaks,
+   * ring-outs) never slingshot.
+   */
+  | { type: 'grappleRelease'; bot: number; speedMph: number; slingshot: boolean; fling: boolean }
+  /**
+   * A latched cable bent round (`wrapped` true) or came off (false) a piece of arena geometry, once per
+   * pivot (cableWrap.ts). `point` is where the cable touches it; `collider` is the collider's id.
+   */
+  | { type: 'cableWrap'; bot: number; collider: number; point: Vector3; wrapped: boolean }
   | { type: 'maceSwing'; bot: number; charge: number }
   | {
       type: 'hit';

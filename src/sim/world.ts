@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { Arena, type ArenaDef, type Collider } from './arena';
 import type { ArchetypeId } from './archetypes';
 import { assignInPlace, cloneValue, createBot, profileOf, type Bot } from './bot';
+import { dropPivotsOnCollider, updateCableWrap, WRAP_DROP, WRAP_FLING } from './cableWrap';
 import { DT, NO_BOT, TICK_RATE, toMph } from './constants';
 import { sweptPointSphere, type Contact } from './collision';
 import {
@@ -186,6 +187,8 @@ export class World {
     for (const bot of bots) if (!bot.out) this.controlBot(bot, intents[bot.id] ?? NEUTRAL);
 
     for (const bot of bots) if (!bot.out) updateHookFlight(this, bot);
+    // Cable wrapping: every bot's pivots are settled before any cable is projected.
+    for (const bot of bots) if (!bot.out) this.stepCableWrap(bot);
     for (const bot of bots) if (!bot.out) solveTether(this, bot, true); // also counts taut time, once a tick
     for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
     this.collideBots();
@@ -307,6 +310,8 @@ export class World {
             speedMph: intoMph,
           });
           this.releaseCablesOnCollider(collider.id);
+          // Cables only bent round the barrier stay latched: they lose those pivots (cableWrap.ts).
+          dropPivotsOnCollider(this, collider.id);
           continue;
         }
         bot.pos.addScaledVector(nrm, contact.depth);
@@ -325,6 +330,17 @@ export class World {
       }
     }
     bot.grounded = grounded;
+  }
+
+  /**
+   * One tick of cable wrapping for the bot's latched cable (cableWrap.ts). A cable wound out round a
+   * pillar or post at speed is flung (a slingshot release that sets the cooldown like RT); one with too
+   * many bends, or a clutch past the winch's reach, is let go without the slingshot.
+   */
+  private stepCableWrap(bot: Bot): void {
+    const r = updateCableWrap(this, bot);
+    if (r === WRAP_FLING) releaseGrapple(this, bot, true, true);
+    else if (r === WRAP_DROP) releaseGrapple(this, bot, false);
   }
 
   private releaseCablesOnCollider(colliderId: number): void {

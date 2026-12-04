@@ -57,6 +57,32 @@ export interface Tuning {
     slingshotWindow: number;
     slingshotDragScale: number;
     cooldown: number;
+    /**
+     * Cable wrapping master switch (cableWrap.ts): a latched cable bends round box edges and faces and
+     * round cylinder sides and rims instead of passing through them. false gives the straight cable,
+     * bit-identical to the game before wrapping existed.
+     */
+    wrap: boolean;
+    /** Least free cable (m) left next to the bot past a box-edge or rim bend; the winch stops there. */
+    wrapMinFree: number;
+    /**
+     * Wound round a pillar or post, the free cable next to the bot is held at
+     * pillar radius + bot radius + this margin (m): enough room for a tangential fling to clear it.
+     */
+    wrapFlingMargin: number;
+    /**
+     * Tetherball: a static cable wound out round a cylinder or a square post at releaseBoostMinSpeed or
+     * more releases on its own, with the bot's velocity turned tangential (speed kept) and a normal
+     * slingshot release (grappleRelease.fling). Slower winds, edges, rims and bot-to-bot cables clutch
+     * instead (pay out to hold the free length). false: always clutch (a playtest switch).
+     */
+    wrapAutoFling: boolean;
+    /**
+     * Wrapped static cables keep orbit speed: the taut projection gives back the share of the removed
+     * radial speed that one tick of rotation makes, never more than was removed (energy-safe).
+     * Straight cables are unaffected.
+     */
+    wrapKeepOrbitSpeed: boolean;
   };
   combat: {
     /**
@@ -196,6 +222,11 @@ export function defaultTuning(): Tuning {
       slingshotWindow: 0.6,
       slingshotDragScale: 0.25,
       cooldown: 0.2,
+      wrap: true,
+      wrapMinFree: 3.5,
+      wrapFlingMargin: 0.5,
+      wrapAutoFling: true,
+      wrapKeepOrbitSpeed: true,
     },
     combat: {
       targetSpeedCredit: 0.15,

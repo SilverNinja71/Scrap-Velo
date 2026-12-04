@@ -256,6 +256,160 @@ function rayCylinder(s: Shape, origin: Vector3, dir: Vector3, maxDist: number): 
 }
 
 /**
+ * Allocation-free ray entry test for hot loops (cable wrapping sweeps a rope dozens of times a tick).
+ * Returns the distance at which the unit ray (ox,oy,oz)+(dx,dy,dz)·t enters `s` within `maxDist`, or -1.
+ * Same arithmetic, in the same order, as raycastShape (box slabs; cylinder side, then the +hh cap, then
+ * the -hh cap), so it agrees with it bit for bit on hit, miss and distance; a start inside the shape
+ * ignores it, as there. tests/cableWrap.test.ts (W01) checks the parity on 100k rays.
+ */
+export function rayEnterShape(
+  s: Shape,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number,
+): number {
+  if (s.kind === 'box') {
+    const px = ox - s.center.x;
+    const py = oy - s.center.y;
+    const pz = oz - s.center.z;
+    const lx = px * s.cos - pz * s.sin;
+    const ly = py;
+    const lz = px * s.sin + pz * s.cos;
+    const ux = dx * s.cos - dz * s.sin;
+    const uy = dy;
+    const uz = dx * s.sin + dz * s.cos;
+    const h = s.half;
+    let tMin = -Infinity;
+    let tMax = Infinity;
+    let any = false;
+    if (Math.abs(ux) < 1e-12) {
+      if (lx < -h.x || lx > h.x) return -1;
+    } else {
+      const inv = 1 / ux;
+      let t1 = (-h.x - lx) * inv;
+      let t2 = (h.x - lx) * inv;
+      if (t1 > t2) {
+        const tt = t1;
+        t1 = t2;
+        t2 = tt;
+      }
+      if (t1 > tMin) {
+        tMin = t1;
+        any = true;
+      }
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return -1;
+    }
+    if (Math.abs(uy) < 1e-12) {
+      if (ly < -h.y || ly > h.y) return -1;
+    } else {
+      const inv = 1 / uy;
+      let t1 = (-h.y - ly) * inv;
+      let t2 = (h.y - ly) * inv;
+      if (t1 > t2) {
+        const tt = t1;
+        t1 = t2;
+        t2 = tt;
+      }
+      if (t1 > tMin) {
+        tMin = t1;
+        any = true;
+      }
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return -1;
+    }
+    if (Math.abs(uz) < 1e-12) {
+      if (lz < -h.z || lz > h.z) return -1;
+    } else {
+      const inv = 1 / uz;
+      let t1 = (-h.z - lz) * inv;
+      let t2 = (h.z - lz) * inv;
+      if (t1 > t2) {
+        const tt = t1;
+        t1 = t2;
+        t2 = tt;
+      }
+      if (t1 > tMin) {
+        tMin = t1;
+        any = true;
+      }
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return -1;
+    }
+    if (!any || tMin < 0 || tMin > maxDist) return -1;
+    return tMin;
+  }
+  const rx = ox - s.center.x;
+  const ry = oy - s.center.y;
+  const rz = oz - s.center.z;
+  const R = s.radius;
+  const hh = s.halfHeight;
+  if (rx * rx + rz * rz < R * R && Math.abs(ry) < hh) return -1;
+  let best = Infinity;
+  const a = dx * dx + dz * dz;
+  if (a > 1e-12) {
+    const b = 2 * (rx * dx + rz * dz);
+    const c = rx * rx + rz * rz - R * R;
+    const disc = b * b - 4 * a * c;
+    if (disc >= 0) {
+      const t = (-b - Math.sqrt(disc)) / (2 * a);
+      if (t >= 0) {
+        const y = ry + dy * t;
+        if (Math.abs(y) <= hh) best = t;
+      }
+    }
+  }
+  if (Math.abs(dy) > 1e-12) {
+    let t = (hh - ry) / dy;
+    if (t >= 0 && t < best) {
+      const x = rx + dx * t;
+      const z = rz + dz * t;
+      if (x * x + z * z <= R * R) best = t;
+    }
+    t = (-hh - ry) / dy;
+    if (t >= 0 && t < best) {
+      const x = rx + dx * t;
+      const z = rz + dz * t;
+      if (x * x + z * z <= R * R) best = t;
+    }
+  }
+  if (best > maxDist || !Number.isFinite(best)) return -1;
+  return best;
+}
+
+/**
+ * Outward unit normal of `s` at a point on (or just off) its surface, written into `out`. Box: the face
+ * whose plane the point is farthest beyond (ties go to the lower local axis, x before y before z).
+ * Cylinder: the cap when the point is farther past the cap plane than past the side, otherwise the
+ * radial direction ((1,0,0) on the axis). Used to lift a surface latch off its face for cable queries.
+ */
+export function surfaceNormal(s: Shape, p: Vector3, out: Vector3): Vector3 {
+  if (s.kind === 'box') {
+    const l = toLocal(s, p, tmpL);
+    const h = s.half;
+    const ex = Math.abs(l.x) - h.x;
+    const ey = Math.abs(l.y) - h.y;
+    const ez = Math.abs(l.z) - h.z;
+    if (ex >= ey && ex >= ez) tmpQ.set(l.x < 0 ? -1 : 1, 0, 0);
+    else if (ey >= ez) tmpQ.set(0, l.y < 0 ? -1 : 1, 0);
+    else tmpQ.set(0, 0, l.z < 0 ? -1 : 1);
+    return dirToWorld(s, tmpQ, out);
+  }
+  const rx = p.x - s.center.x;
+  const ry = p.y - s.center.y;
+  const rz = p.z - s.center.z;
+  const rho = Math.hypot(rx, rz);
+  const dCap = Math.abs(ry) - s.halfHeight;
+  const dSide = rho - s.radius;
+  if (dCap > dSide) return out.set(0, ry < 0 ? -1 : 1, 0);
+  return rho < 1e-9 ? out.set(1, 0, 0) : out.set(rx / rho, 0, rz / rho);
+}
+
+/**
  * Earliest time in [0,1] at which a point moving from `a` to `b` comes within
  * `r` of the origin, or -1. Used for swept mace-vs-bot tests in relative space.
  */

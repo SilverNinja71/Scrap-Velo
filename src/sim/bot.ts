@@ -5,6 +5,36 @@ import { neutralIntent, type BotIntent } from './intent';
 
 export type GrapplePhase = 'none' | 'flying' | 'latched';
 
+/** 0 = POINT (box edge or face, cylinder cap), 1 = ARC (vertical cylinder side), 2 = RIM (cylinder cap edge). */
+export type CablePivotKind = 0 | 1 | 2;
+
+/**
+ * One place where a latched cable bends round arena geometry (see cableWrap.ts). Plain data, created
+ * only by cableWrap's pivot factory, which sets every field in this order: the key order is fixed so
+ * snapshots serialise identically everywhere.
+ */
+export interface CablePivot {
+  kind: CablePivotKind;
+  /** Collider the cable bends round. */
+  collider: number;
+  /** Anchor-side contact (ARC: where the cable meets the cylinder). */
+  a: Vector3;
+  /** Owner-side contact (ARC: where it leaves the cylinder). Equal to `a` for POINT and RIM. */
+  b: Vector3;
+  /** POINT / RIM: outward unit normal, for the lift-off test. */
+  normal: Vector3;
+  /** POINT on a box edge: unit slide axis; `lo`..`hi` bound a·axis (lo === hi: the pivot cannot slide). */
+  axis: Vector3;
+  lo: number;
+  hi: number;
+  /** ARC: winding sense about +Y (+1 = increasing atan2(z, x)). RIM: +1 top cap, -1 bottom cap. */
+  sigma: number;
+  /** ARC: continuous (unwrapped) entry angle. RIM: its angle round the cap edge. */
+  phiIn: number;
+  /** ARC: continuous exit angle. RIM: same as phiIn. */
+  phiOut: number;
+}
+
 export interface GrappleState {
   phase: GrapplePhase;
   /** Bot the hook is homing on / latched to, or NO_BOT for world anchors. */
@@ -32,6 +62,19 @@ export interface GrappleState {
    * slingshot boost needs `grapple.slingshotMinTaut` of it: a real swing, not a latch-and-let-go tap.
    */
   tautTime: number;
+  /**
+   * Where a latched cable bends round arena geometry, anchor end first (cableWrap.ts). Empty for a
+   * straight cable, which runs the original straight-cable code untouched.
+   */
+  pivots: CablePivot[];
+  /** Cable tied up between the anchor end and the owner-side pivot (arcs included), cached each tick. */
+  fixedLength: number;
+  /** Owner-end position at which the owner's free stretch of cable was last verified clear of geometry. */
+  clearA: Vector3;
+  /** The same for the rival end of a bot-to-bot cable. */
+  clearB: Vector3;
+  /** Static anchor as the wrap queries see it: `point` lifted a few cm off the face it latched. */
+  anchorQ: Vector3;
 }
 
 export type MacePhase = 'idle' | 'swing' | 'recovery' | 'charging';
@@ -155,6 +198,16 @@ export function profileOf(bot: Bot): ArchetypeProfile {
   return ARCHETYPES[bot.archetype];
 }
 
+/**
+ * The frozen-end velocity rule: how fast a bot at the end of a cable really moves. A bot in hit-stop is
+ * frozen in place, so 0, whatever velocity it stores for when the freeze ends (a parry recoil, its speed
+ * before the hit). A grinding bot is kinematic and really moves at its stored rail velocity, so that counts.
+ * Shared by the straight cable (grapple.ts, which re-exports it) and the wrapped one (cableWrap.ts).
+ */
+export function cableEndVel(b: Bot, out: Vector3): Vector3 {
+  return b.hitstop > 0 ? out.set(0, 0, 0) : out.copy(b.vel);
+}
+
 export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
   return {
     id,
@@ -198,6 +251,11 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
       slingshot: 0,
       queued: false,
       tautTime: 0,
+      pivots: [],
+      fixedLength: 0,
+      clearA: new Vector3(),
+      clearB: new Vector3(),
+      anchorQ: new Vector3(),
     },
     mace: {
       phase: 'idle',
