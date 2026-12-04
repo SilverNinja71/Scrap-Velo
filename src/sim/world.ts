@@ -186,7 +186,7 @@ export class World {
     for (const bot of bots) if (!bot.out) this.controlBot(bot, intents[bot.id] ?? NEUTRAL);
 
     for (const bot of bots) if (!bot.out) updateHookFlight(this, bot);
-    for (const bot of bots) if (!bot.out) solveTether(this, bot);
+    for (const bot of bots) if (!bot.out) solveTether(this, bot, true); // also counts taut time, once a tick
     for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
     this.collideBots();
     for (const bot of bots) if (!bot.out) solveTether(this, bot);
@@ -231,9 +231,16 @@ export class World {
     if (pressed('defense')) pressDefense(this, bot);
     updateParry(this, bot, intent.defense, DT);
 
-    // Grapple.
-    if (pressed('grapple') && bot.grapple.phase === 'none') fireGrapple(this, bot, intent.aim, intent.lockTarget);
-    else if (released('grapple')) releaseGrapple(this, bot);
+    // Grapple. RT is a hold: a press the grapple cannot act on yet (its cooldown after a release or miss)
+    // is kept and fires the moment it can, with that tick's aim and lock, for as long as RT stays held.
+    // A press during an EMP winch stun is dropped: the stun is the punishment.
+    const gs = bot.grapple;
+    if (pressed('grapple') && gs.phase === 'none' && gs.winchStun <= 0) gs.queued = true;
+    if (!intent.grapple) gs.queued = false;
+    if (released('grapple')) releaseGrapple(this, bot);
+    else if (gs.queued && gs.phase === 'none' && fireGrapple(this, bot, intent.aim, intent.lockTarget)) {
+      gs.queued = false; // one shot per press: a miss while RT stays held does not fire again
+    }
     applyReel(this, bot, Math.max(-1, Math.min(1, intent.reel)));
 
     // Mace.

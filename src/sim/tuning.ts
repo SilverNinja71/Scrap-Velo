@@ -48,6 +48,12 @@ export interface Tuning {
     latchConversion: number;
     releaseBoost: number;
     releaseBoostMinSpeed: number;
+    /**
+     * Seconds the cable must have been taut since the latch for a release to count as a slingshot (boost
+     * and low-drag window). Keeps a latch-and-let-go tap from being free, heat-free propulsion; short enough
+     * that a quick hook-turn round a post still counts.
+     */
+    slingshotMinTaut: number;
     slingshotWindow: number;
     slingshotDragScale: number;
     cooldown: number;
@@ -178,6 +184,7 @@ export function defaultTuning(): Tuning {
       latchConversion: 0.6,
       releaseBoost: 4,
       releaseBoostMinSpeed: 14,
+      slingshotMinTaut: 0.2,
       slingshotWindow: 0.6,
       slingshotDragScale: 0.25,
       cooldown: 0.2,

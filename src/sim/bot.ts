@@ -21,6 +21,17 @@ export interface GrappleState {
   winchStun: number;
   /** Time left in the post-release slingshot window (reduced drag). */
   slingshot: number;
+  /**
+   * RT was pressed while the grapple could not fire yet (its cooldown after a release or miss). Fires the
+   * moment it can, with that tick's aim and lock, as long as RT stays held; cleared by letting go or by
+   * firing. Never set during an EMP winch stun (see world.ts controlBot).
+   */
+  queued: boolean;
+  /**
+   * Seconds the cable has been taut since the latch, counted once per tick the bot is not frozen. The
+   * slingshot boost needs `grapple.slingshotMinTaut` of it: a real swing, not a latch-and-let-go tap.
+   */
+  tautTime: number;
 }
 
 export type MacePhase = 'idle' | 'swing' | 'recovery' | 'charging';
@@ -178,6 +189,8 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
       cooldown: 0,
       winchStun: 0,
       slingshot: 0,
+      queued: false,
+      tautTime: 0,
     },
     mace: {
       phase: 'idle',
