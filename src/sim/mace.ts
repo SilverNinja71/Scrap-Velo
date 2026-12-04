@@ -25,14 +25,18 @@ export function canSwing(bot: Bot): boolean {
   return bot.mace.stagger <= 0 && bot.hitstop <= 0;
 }
 
-/** Swing direction: assist toward a rival in reach, else along velocity, else aim. */
+/**
+ * Swing direction: assist toward a rival in reach, else along velocity, else aim. Rivals are measured
+ * from start-of-tick positions (prevPos, set for every bot before any moves), so the result does not
+ * depend on which bots have already moved this tick.
+ */
 export function chooseSwingDir(w: World, bot: Bot, aim: Vector3, out: Vector3): Vector3 {
   const p = profileOf(bot);
   const reach = p.maceLength + w.tuning.combat.meleeAssistRange;
   let bestD = Infinity;
   for (const o of w.bots) {
     if (o.id === bot.id || o.out) continue;
-    tmp.subVectors(o.pos, bot.pos);
+    tmp.subVectors(o.prevPos, bot.prevPos);
     const d = tmp.length() - profileOf(o).radius;
     if (d > reach || d >= bestD) continue;
     bestD = d;

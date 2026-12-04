@@ -123,6 +123,14 @@ export interface Bot {
   lastHitTick: number;
 
   prevIntent: BotIntent;
+  /**
+   * Hit-stop input buffer, one bit per tap button (jet, dash, mace, defense, dodge; see world.ts
+   * controlBot). `frozenHeld` is what the last control tick held; `frozenPresses` collects presses made
+   * while frozen, which fire on the first tick out of the freeze even if already released. The grapple
+   * is a hold, so it is never buffered.
+   */
+  frozenHeld: number;
+  frozenPresses: number;
 }
 
 export function profileOf(bot: Bot): ArchetypeProfile {
@@ -193,6 +201,8 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
     lastHitBy: NO_BOT,
     lastHitTick: -1,
     prevIntent: neutralIntent(),
+    frozenHeld: 0,
+    frozenPresses: 0,
   };
 }
 

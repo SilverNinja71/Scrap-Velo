@@ -53,7 +53,7 @@ src/input/    Device bindings (pad-first, full M&K parity) → PlayerInput
 src/render/   three.js views: camera rig, bots, greybox arena, FX, HUD, SFX
 src/game/     Sandbox harness, player controller, tuning panel
 src/arenas/   Greybox Orbital Scrapyard + a flat test arena
-tests/        Vitest: physics and combat behaviour (59 tests)
+tests/        Vitest: physics and combat behaviour (78 tests)
 ```
 
 The loop in `main.ts` runs the simulation at a fixed 120 Hz with an accumulator and draws at display rate, interpolating between ticks. Tick cost is about 0.015 ms for 4 bots.
@@ -71,7 +71,12 @@ The loop in `main.ts` runs the simulation at a fixed 120 Hz with an accumulator 
 
 ## 1.2 Momentum damage and Instability
 
-Impact speed = |attacker velocity − target velocity| + swing bonus (tap +4 mph, full charge +20 mph). The mace arc itself adds nothing, so a standing swing barely nudges.
+Impact speed = min(|v<sub>A</sub> − v<sub>B</sub>|, |v<sub>A</sub>| + 0.15 · |v<sub>B</sub>|) + swing bonus (tap +4 mph, full charge +20 mph), where A swings and B is struck (`impactSpeed` in `combat.ts`; 0.15 is `targetSpeedCredit`). The striker's own speed is the weapon and the mace arc itself adds nothing:
+
+- A dive into a target at rest scores its full speed. A standing swing at a standing bot barely nudges.
+- A standing swing at a diver gets 15% of the diver's speed: a minimal hit up to a 73 mph diver, and 16.75 mph (+2.1%, a 13 mph launch) against an 85 mph one.
+- A chase at equal speeds barely nudges. In a head-on joust each side scores its own speed plus 15% of the other's.
+- Exception: if either bot's grapple is latched onto the other, the cable makes them one system and the full |v<sub>A</sub> − v<sub>B</sub>| counts. Reeling a rival into your mace, or swinging at a bot that grappled onto you, still hits hard: an Anvil winching a Valkyrie in scores 32.5 mph instead of 16.7.
 
 ```
 gain %    = 0.9 · (mph / 10)^1.6                  (mph ≥ 15)
@@ -88,11 +93,11 @@ knock-off : launch > 15 m/s (knockOffSpeed) → grapple released, off the rail, 
             hit-stun and knock-off as for a hit of that launch
 ```
 
-Strider hitting Strider with an uncharged swing:
+Strider hitting Strider with an uncharged swing. Impact speed here is the scored speed, tap bonus included; against a target at rest it is the striker's speed + 4 mph:
 
 | Impact speed | Instability gain | Launch @0% | Launch @100% | Launch @150% | Hit-stop | Shockwave |
 |---|---|---|---|---|---|---|
-| 4 mph (standing tap) | +0.3% | 6 mph | 14 mph | 17 mph | 17 ms | no |
+| 4 mph (standing tap on a standing bot) | +0.3% | 6 mph | 14 mph | 17 mph | 17 ms | no |
 | 15 mph | +1.7% | 12 mph | 25 mph | 32 mph | 17 ms | no |
 | 30 mph | +5.2% | 20 mph | 42 mph | 52 mph | 22 ms | no |
 | 50 mph | +11.8% | 33 mph | 65 mph | 81 mph | 38 ms | no |
@@ -100,7 +105,14 @@ Strider hitting Strider with an uncharged swing:
 | 80 mph | +25.1% | 56 mph | 104 mph | 128 mph | 60 ms | yes |
 | 100 mph | +35.8% | 75 mph | 134 mph | 163 mph | 75 ms | yes |
 
-- **Hit-stop** freezes both bots. The launch is stored and lands on the target's first tick out of the freeze (the next tick when there is no freeze), and button presses made during the freeze are buffered.
+- **Hit-stop** freezes both bots. The launch is stored and lands on the target's first tick out of the freeze (the next tick when there is no freeze).
+- **Presses during hit-stop are kept.** A press of jets, dash, mace, LB or dodge made during the freeze fires on the first tick after it, even if the button was let go before then. A button held since before the freeze does not fire again. The grapple is a hold (release lets go), so only a trigger still held when the freeze ends fires it.
+- **Strikes on the same tick resolve together.** Every strike that connects on a tick is scored from the state before any of them lands, then they land in the order they happened within the tick (ties by bot id), so no outcome depends on bot ids:
+  - Two swings that connect on the same tick both land (a trade). Two attackers striking one target together hit it equally hard.
+  - Being hit does not cancel your own strike that tick. Only a parry does: a parried attacker's later contacts that tick never happen.
+  - A target whose parry window is open deflects every strike that tick. Shockwaves go off after the tick's hits.
+  - Clashes are found the same way before any strike, so a bot in two clashes gets both pushes.
+- **A strike on the tick two bodies bump** is scored, aimed and parried with the velocities from before the bump if the mace got there first within the tick. If the bodies met first, the post-bump velocities count.
 - **A launch changes velocity; it does not replace it.** A target at rest leaves at exactly the launch speed. A slingshotting bot tapped from behind keeps its speed, and a head-on tap stops only its motion against the launch before pushing it back.
 - **Launches add up.** Launches that arrive while one is waiting (a tap during another hit's freeze, a shockwave on a frozen bystander, two clashes) are summed, capped at 75 m/s. Ring-out credit moves to the newer hit or shockwave only if its launch is at least as strong as the launch already waiting, so a tap cannot steal a kill. Clash pushes never move credit, and a waiting clash push alone holds none.
 - **Rails do not protect.** Any launch, even a clash push, takes a grinding bot off its rail when it lands, and then changes its rail velocity as above. A hit or shockwave over 15 m/s (`knockOffSpeed`) also releases the target's grapple and cancels its swing at the moment of contact.
@@ -131,10 +143,10 @@ Strider hitting Strider with an uncharged swing:
 
 - **Camera**: third-person follow. FOV goes from 75° at rest to 105° at 100 mph with smoothstep easing. The soft lock eases yaw and pitch toward the rival while manual input still adds on top. Shake is pushed along the strike vector, and an 80+ mph hit adds a 6° FOV kick. The camera is collision-tested so it stays out of walls.
 - **Magnetic Pulse Parry (LB)**: opens a window while held, up to 0.3 s. A deflected strike reverses the attacker's relative velocity at 50% (the "self-recoil"), staggers their mace for 0.4 s and opens a 0.6 s **counter-grapple** window: your next grapple snaps to them with a 35° cone. Whiffing costs a 4 s cooldown.
-- **EMP Cable-Snap (LB while an enemy cable is on you)**: cuts every enemy cable attached to you and stuns those winches for 1.5 s. 3 s cooldown.
+- **EMP Cable-Snap (LB while an enemy cable is on you and the EMP is ready)**: cuts every enemy cable attached to you and stuns those winches for 1.5 s. 3 s cooldown. While the EMP cools down, LB parries even with a cable on you.
 - **Air-Brake Dodge (B)**: costs exactly 25% heat. Brakes velocity to 35% (50% while launched), adds a 17 m/s burst in the stick direction (none = pure brake), and gives 0.15 s of evade frames that mace hits and hooks pass through.
 - **Mace-to-Mace Clash**: two live swings meeting at a closing speed of 12 m/s or more give both bots an 80 ms freeze and push them apart, with no damage. The push is a launch (see 1.2) that lands when the freeze ends. It gives no ring-out credit and does not count as launched for barriers.
-- **Mace**: a press swings immediately. Swing direction assists toward a rival in reach, else follows your velocity, else your aim. Holding through recovery spins up a charge (up to 1 s), and releasing fires the charged swing. A press during recovery is buffered.
+- **Mace**: a press swings immediately. Swing direction assists toward a rival in reach (where it stood at the start of the tick), else follows your velocity, else your aim. Holding through recovery spins up a charge (up to 1 s), and releasing fires the charged swing. A press during recovery is buffered.
 
 ## 1.4 Thermal loop and chassis
 
@@ -175,13 +187,14 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
   - `hit { attacker, target, speedMph, instabilityGain, knockback, shockwave }`.
   - `barrierBreak`.
   - Score multipliers scaled by impact velocity can read `speedMph` directly.
+- **Teams**: Section 1 is free-for-all. LB's EMP Cable-Snap has no team check (`isTetheredByEnemy` in `grapple.ts` counts any other bot's cable), so team modes need to add one.
 - **Respawns are the mode's call**: `world.respawnBot(id, spawnIndex, resetInstability)`. A rung-out bot stays `out` (frozen, untouchable) until then.
   - A respawn resets every per-bot field to a fresh bot's: heat, every cooldown (EMP, parry, dodge, dash), grapple, mace, rail, hit-stun, pending launch, `launched` and ring-out credit. It also cuts every cable attached to the bot.
   - It keeps only the id, team and chassis, plus Instability when `resetInstability` is false.
   - The bot spawns at rest at the spawn point, facing the spawn's yaw. A new `Bot` field is reset automatically as long as `createBot` sets it.
 - **Useful AI queries**:
   - `world.grappleTarget(id, aimDir)`: what a grapple would hit.
-  - `computeHit(tuning, attacker, target, relSpeed, charge)`: threat and damage preview without side effects.
+  - `computeHit(tuning, attacker, target, impactSpeed, charge)`: threat and damage preview without side effects. `impactSpeed` is in m/s: pass `impactSpeed(tuning, attacker, target)`, which applies the striker-speed rule and the cable exception from 1.2.
   - `world.raycast`.
   - Bot fields: `heat`, `overheat`, `parryCooldown`, `grapple.phase`, `mace.phase`, `hitstun`, `launched` (flying from a hit; it breaks barriers).
 - **Core Dunk battery**: not built. The cleanest path is a ball entity using the same sphere-vs-arena collision and tether solver (a grapple onto it is a bot-to-bot style cable).

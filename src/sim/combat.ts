@@ -12,7 +12,8 @@ import type { World } from './world';
  * that interact with hits (1.3): Magnetic Pulse Parry, EMP Cable-Snap and
  * Mace-to-Mace Clash.
  *
- * Impact speed = |attacker velocity − target velocity| + a small swing bonus.
+ * Impact speed = min(|vA − vB|, |vA| + targetSpeedCredit · |vB|) + a small swing bonus (see
+ * impactSpeed: the striker's own speed is the weapon; a cable between the two counts the full |vA − vB|).
  * Speed in mph drives everything:
  *
  *   gain%     = scale · (mph / 10)^exponent            (mph ≥ 15)
@@ -36,18 +37,50 @@ export interface HitOutcome {
   shockwave: boolean;
 }
 
-/** Pure formula, exposed for tests, AI threat estimates and HUD previews. */
+/**
+ * Impact speed of a strike in m/s: the closing speed, but never more than the striker's own speed plus a
+ * share (`combat.targetSpeedCredit`) of the target's. Velocity is the weapon of the bot that swings: a
+ * standing swing at a diver gets only a sliver of the diver's speed, a chase at equal speeds still barely
+ * nudges, and a dive into a target at rest scores its full speed.
+ * Exception: when either bot's grapple is latched onto the other, the cable makes them one system and the
+ * full closing speed counts, so reeling a rival into your mace (winch yank-and-smash) still hits hard.
+ * `vA` / `vB` default to the bots' velocities; the contact pass passes the ones from before a same-tick
+ * body bump when the mace got there first.
+ */
+export function impactSpeed(
+  t: Tuning,
+  attacker: Bot,
+  target: Bot,
+  vA: Vector3 = attacker.vel,
+  vB: Vector3 = target.vel,
+): number {
+  const dx = vA.x - vB.x;
+  const dy = vA.y - vB.y;
+  const dz = vA.z - vB.z;
+  const closing = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (latchedOnto(attacker, target) || latchedOnto(target, attacker)) return closing;
+  return Math.min(closing, vA.length() + t.combat.targetSpeedCredit * vB.length());
+}
+
+function latchedOnto(bot: Bot, other: Bot): boolean {
+  return bot.grapple.phase === 'latched' && bot.grapple.targetBot === other.id;
+}
+
+/**
+ * Pure formula, exposed for tests, AI threat estimates and HUD previews. `impactSpeed` is in m/s: pass
+ * `impactSpeed(t, attacker, target)` (above) to preview what a strike landing now would score.
+ */
 export function computeHit(
   t: Tuning,
   attacker: Bot,
   target: Bot,
-  relativeSpeed: number,
+  impactSpeed: number,
   charge: number,
 ): HitOutcome {
   const c = t.combat;
   const pa = profileOf(attacker);
   const pb = profileOf(target);
-  const speedMph = toMph(relativeSpeed) + c.tapSwingBonusMph + c.chargeSwingBonusMph * charge;
+  const speedMph = toMph(impactSpeed) + c.tapSwingBonusMph + c.chargeSwingBonusMph * charge;
   const minimal = speedMph < c.minimalHitMph;
   let gain = minimal
     ? (c.minimalHitInstability * speedMph) / c.minimalHitMph
@@ -81,9 +114,19 @@ const dir = new Vector3();
 const a = new Vector3();
 const b = new Vector3();
 
-/** Launch direction: mostly along the strike, lifted unless it is a downward spike. */
-export function launchDirection(t: Tuning, attacker: Bot, target: Bot, out: Vector3): Vector3 {
-  relV.subVectors(attacker.mace.vel, target.vel);
+/**
+ * Launch direction: mostly along the strike (the mace head's velocity relative to the target), lifted
+ * unless it is a downward spike. `targetVel` is the target's velocity by default; the contact pass passes
+ * the one from before a same-tick body bump when the mace got there first.
+ */
+export function launchDirection(
+  t: Tuning,
+  attacker: Bot,
+  target: Bot,
+  out: Vector3,
+  targetVel: Vector3 = target.vel,
+): Vector3 {
+  relV.subVectors(attacker.mace.vel, targetVel);
   toT.subVectors(target.pos, attacker.pos);
   if (toT.lengthSq() < 1e-6) toT.set(0, 0, -1);
   toT.normalize();
@@ -167,17 +210,13 @@ export function applyLaunch(w: World, bot: Bot): void {
 
 const launchVec = new Vector3();
 
-export function resolveHit(w: World, attacker: Bot, target: Bot, point: Vector3): void {
+/** Lands a scored strike: Instability, hit-stop on both bots, the launch, knock-off and the hit event. */
+function applyHit(w: World, attacker: Bot, target: Bot, point: Vector3, out: HitOutcome, launchDir: Vector3): void {
   const t = w.tuning;
-  const relSpeed = relV.subVectors(attacker.vel, target.vel).length();
-  const charge = attacker.mace.swingCharge;
-  const out = computeHit(t, attacker, target, relSpeed, charge);
-  launchDirection(t, attacker, target, dir);
-
   target.instability += out.instabilityGain;
   attacker.hitstop = Math.max(attacker.hitstop, out.hitstop);
   target.hitstop = Math.max(target.hitstop, out.hitstop);
-  addLaunch(w, target, launchVec.copy(dir).multiplyScalar(out.knockback), attacker.id, 'hit');
+  addLaunch(w, target, launchVec.copy(launchDir).multiplyScalar(out.knockback), attacker.id, 'hit');
   target.hitstun = Math.max(target.hitstun, out.hitstun);
   if (out.knockback > t.combat.knockOffSpeed) knockOff(w, target);
   else if (target.mace.phase === 'swing') {
@@ -191,17 +230,15 @@ export function resolveHit(w: World, attacker: Bot, target: Bot, point: Vector3)
     attacker: attacker.id,
     target: target.id,
     point: point.clone(),
-    dir: dir.clone(),
+    dir: launchDir.clone(),
     speedMph: out.speedMph,
     instabilityGain: out.instabilityGain,
     instability: target.instability,
     knockback: out.knockback,
     hitstop: out.hitstop,
     shockwave: out.shockwave,
-    charge,
+    charge: attacker.mace.swingCharge,
   });
-
-  if (out.shockwave) shockwave(w, attacker, target, point);
 }
 
 function shockwave(w: World, attacker: Bot, target: Bot, point: Vector3): void {
@@ -230,12 +267,13 @@ function shockwave(w: World, attacker: Bot, target: Bot, point: Vector3): void {
   w.emit({ type: 'shockwave', source: attacker.id, point: point.clone(), radius: c.shockwaveRadius, affected });
 }
 
-/** Magnetic Pulse Parry: the strike is deflected back into the attacker. */
-export function resolveParry(w: World, attacker: Bot, defender: Bot, point: Vector3): void {
+/**
+ * Magnetic Pulse Parry: the strike is deflected back into the attacker, who leaves at `recoil` (its
+ * velocity relative to the defender reversed at parryRecoil, worked out by the contact pass).
+ */
+function applyParry(w: World, attacker: Bot, defender: Bot, point: Vector3, recoil: Vector3): void {
   const d = w.tuning.defense;
-  // Reverse the attacker's velocity relative to the defender at 50 %.
-  relV.subVectors(attacker.vel, defender.vel);
-  attacker.vel.copy(defender.vel).addScaledVector(relV, -d.parryRecoil);
+  attacker.vel.copy(recoil);
   attacker.mace.phase = 'recovery';
   attacker.mace.timer = w.tuning.combat.swingRecovery;
   attacker.mace.stagger = d.attackerStagger;
@@ -250,11 +288,13 @@ export function resolveParry(w: World, attacker: Bot, defender: Bot, point: Vect
   w.emit({ type: 'parry', defender: defender.id, attacker: attacker.id, point: point.clone() });
 }
 
-/** LB press: EMP Cable-Snap if an enemy cable is on you, otherwise open a parry window. */
+/**
+ * LB press: EMP Cable-Snap if an enemy cable is on you and the EMP is ready, otherwise open a parry
+ * window. While the EMP cools down, LB parries even with a cable on you.
+ */
 export function pressDefense(w: World, bot: Bot): void {
   const d = w.tuning.defense;
-  if (isTetheredByEnemy(w, bot)) {
-    if (bot.empCooldown > 0) return;
+  if (bot.empCooldown <= 0 && isTetheredByEnemy(w, bot)) {
     const cut = snapCablesOn(w, bot);
     bot.empCooldown = d.empCooldown;
     for (const id of cut) w.emit({ type: 'cableSnap', defender: bot.id, attacker: id, point: bot.pos.clone() });
@@ -281,10 +321,28 @@ export function updateParry(w: World, bot: Bot, held: boolean, dt: number): void
 const mid = new Vector3();
 const clashVec = new Vector3();
 
-/** Mace-to-Mace Clash: two live swings meet → both freeze 80 ms and bounce apart. */
+/** Clashing pairs found this pass (scratch, rewritten every pass). */
+const clashPairs: { a: Bot; b: Bot }[] = [];
+
+function clashPush(w: World, bot: Bot, away: Vector3, sign: number): void {
+  const c = w.tuning.combat;
+  bot.mace.phase = 'recovery';
+  bot.mace.timer = c.swingRecovery;
+  bot.hitstop = Math.max(bot.hitstop, c.clashHitstop);
+  clashVec.copy(away).multiplyScalar((sign * c.clashPush) / Math.sqrt(profileOf(bot).mass));
+  clashVec.y += 4;
+  addLaunch(w, bot, clashVec, NO_BOT, 'clash');
+}
+
+/**
+ * Mace-to-Mace Clash: two live swings meet → both freeze 80 ms and bounce apart. Every pair is judged on
+ * the swings as they stood when the pass began, then all clashes apply, so a bot in several clashes gets
+ * every push (added up by addLaunch) and no pair is skipped because another clash came first.
+ */
 function checkClashes(w: World): void {
   const c = w.tuning.combat;
   const bots = w.bots;
+  let count = 0;
   for (let i = 0; i < bots.length; i++) {
     const A = bots[i];
     if (A.out || A.mace.phase !== 'swing') continue;
@@ -296,31 +354,108 @@ function checkClashes(w: World): void {
       const r = profileOf(A).maceRadius + profileOf(B).maceRadius;
       if (sweptPointSphere(a, b, r) < 0) continue;
       if (relV.subVectors(A.mace.vel, B.mace.vel).length() < c.clashMinClosingSpeed) continue;
-      mid.addVectors(A.mace.pos, B.mace.pos).multiplyScalar(0.5);
-      dir.subVectors(A.pos, B.pos);
-      if (dir.lengthSq() < 1e-6) dir.set(1, 0, 0);
-      dir.normalize();
-      for (const [bot, sign] of [
-        [A, 1],
-        [B, -1],
-      ] as const) {
-        bot.mace.phase = 'recovery';
-        bot.mace.timer = c.swingRecovery;
-        bot.hitstop = Math.max(bot.hitstop, c.clashHitstop);
-        clashVec.copy(dir).multiplyScalar((sign * c.clashPush) / Math.sqrt(profileOf(bot).mass));
-        clashVec.y += 4;
-        addLaunch(w, bot, clashVec, NO_BOT, 'clash');
-      }
-      w.emit({ type: 'clash', a: A.id, b: B.id, point: mid.clone(), hitstop: c.clashHitstop });
+      const pair = clashPairs[count] ?? (clashPairs[count] = { a: A, b: B });
+      pair.a = A;
+      pair.b = B;
+      count++;
     }
+  }
+  for (let k = 0; k < count; k++) {
+    const A = clashPairs[k].a;
+    const B = clashPairs[k].b;
+    mid.addVectors(A.mace.pos, B.mace.pos).multiplyScalar(0.5);
+    dir.subVectors(A.pos, B.pos);
+    if (dir.lengthSq() < 1e-6) dir.set(1, 0, 0);
+    dir.normalize();
+    clashPush(w, A, dir, 1);
+    clashPush(w, B, dir, -1);
+    w.emit({ type: 'clash', a: A.id, b: B.id, point: mid.clone(), hitstop: c.clashHitstop });
   }
 }
 
-const hitPoint = new Vector3();
+/**
+ * What World.collideBots saw this tick, so a strike landing on the tick two bodies bump is scored from
+ * before the bump when the mace got there first. Per-tick scratch owned by the World: rewritten every
+ * step before the contact pass reads it, never part of a snapshot.
+ */
+export interface BodyContacts {
+  /** Bot count the arrays were filled for; both are indexed by bot id. */
+  n: number;
+  /** Each bot's velocity before this tick's body collisions. */
+  velBefore: Vector3[];
+  /** For two bots whose bodies collided this tick, when within it they met (0..1), else −1. Index a·n + b. */
+  time: number[];
+}
 
-/** Clashes first, then swept mace-vs-body hits. */
-export function resolveMaceContacts(w: World): void {
+/** One mace reaching a body this tick. */
+interface MaceContact {
+  attacker: Bot;
+  target: Bot;
+  /** When within the tick (0..1) the mace reached the target. */
+  tHit: number;
+  point: Vector3;
+  kind: 'invulnerable' | 'parry' | 'hit';
+  /** Hit: outcome and launch direction, scored before any contact of the pass is applied. */
+  out: HitOutcome | null;
+  dir: Vector3;
+  /** Parry: the attacker's velocity after the recoil. */
+  recoil: Vector3;
+  /** Its attacker was parried earlier in the pass, so this swing is over. */
+  dropped: boolean;
+}
+
+/** Contacts found this pass, [0, count) live (scratch, rewritten every pass; records are reused). */
+const contacts: MaceContact[] = [];
+
+function addContact(count: number, attacker: Bot, target: Bot, tHit: number): void {
+  let c = contacts[count];
+  if (!c) {
+    c = {
+      attacker,
+      target,
+      tHit,
+      point: new Vector3(),
+      kind: 'hit',
+      out: null,
+      dir: new Vector3(),
+      recoil: new Vector3(),
+      dropped: false,
+    };
+    contacts[count] = c;
+  }
+  c.attacker = attacker;
+  c.target = target;
+  c.tHit = tHit;
+  c.point.lerpVectors(attacker.mace.prevPos, attacker.mace.pos, tHit);
+  c.out = null;
+  c.dropped = false;
+}
+
+/** Order within the tick: when the mace arrived, then attacker id, then target id. */
+function contactBefore(x: MaceContact, y: MaceContact): boolean {
+  if (x.tHit !== y.tHit) return x.tHit < y.tHit;
+  if (x.attacker.id !== y.attacker.id) return x.attacker.id < y.attacker.id;
+  return x.target.id < y.target.id;
+}
+
+/**
+ * The mace contact pass, once per tick after every bot has moved: clashes, then swept mace-vs-body
+ * contacts. Both are found against the state at the start of the pass and only then applied, so no
+ * outcome depends on bot ids:
+ *  - every hit is scored (impactSpeed, Instability, launch direction) before any hit of the pass lands;
+ *  - contacts land in the order they happened within the tick, ties broken by attacker then target id;
+ *  - being hit does not cancel your own contact this tick, so two swings that connect on the same tick
+ *    both land (a trade); only a parry earlier in the pass ends the parried attacker's later contacts;
+ *  - a target whose parry window was open when the pass began parries, an invulnerable one is skipped;
+ *  - shockwaves go off after all hits, in contact order.
+ * `body` is this tick's body-collision record from World.collideBots: a strike whose mace reached the
+ * target before their bodies bumped this tick is scored, and parried, with the velocities from before.
+ * The contact and clash lists are module scratch, so event listeners must not step a World.
+ */
+export function resolveMaceContacts(w: World, body?: BodyContacts): void {
   checkClashes(w);
+  const t = w.tuning;
+  let count = 0;
   for (const A of w.bots) {
     if (A.out || A.hitstop > 0 || A.mace.phase !== 'swing') continue;
     const rm = profileOf(A).maceRadius;
@@ -329,16 +464,60 @@ export function resolveMaceContacts(w: World): void {
       a.subVectors(A.mace.prevPos, B.prevPos);
       b.subVectors(A.mace.pos, B.pos);
       const tHit = sweptPointSphere(a, b, rm + profileOf(B).radius);
-      if (tHit < 0) continue;
-      hitPoint.lerpVectors(A.mace.prevPos, A.mace.pos, tHit);
-      if (B.invuln > 0) {
-        A.mace.hitList.push(B.id);
-        continue;
-      }
-      if (B.parryTimer > 0) resolveParry(w, A, B, hitPoint);
-      else resolveHit(w, A, B, hitPoint);
-      if (A.mace.phase !== 'swing') break;
+      if (tHit >= 0) addContact(count++, A, B, tHit);
     }
+  }
+  if (count === 0) return;
+
+  // Insertion sort: a handful of contacts at most, and no allocation.
+  for (let i = 1; i < count; i++) {
+    const c = contacts[i];
+    let j = i - 1;
+    for (; j >= 0 && contactBefore(c, contacts[j]); j--) contacts[j + 1] = contacts[j];
+    contacts[j + 1] = c;
+  }
+
+  // Score everything from the state before any contact lands.
+  for (let k = 0; k < count; k++) {
+    const c = contacts[k];
+    const A = c.attacker;
+    const B = c.target;
+    if (B.invuln > 0) {
+      c.kind = 'invulnerable';
+      continue;
+    }
+    const f = body && A.id < body.n && B.id < body.n ? body.time[A.id * body.n + B.id] : -1;
+    const beforeBump = f >= 0 && c.tHit < f;
+    const vA = beforeBump ? body!.velBefore[A.id] : A.vel;
+    const vB = beforeBump ? body!.velBefore[B.id] : B.vel;
+    if (B.parryTimer > 0) {
+      c.kind = 'parry';
+      // Reverse the attacker's velocity relative to the defender at parryRecoil (50 %).
+      c.recoil.copy(vB).addScaledVector(relV.subVectors(vA, vB), -t.defense.parryRecoil);
+      continue;
+    }
+    c.kind = 'hit';
+    c.out = computeHit(t, A, B, impactSpeed(t, A, B, vA, vB), A.mace.swingCharge);
+    launchDirection(t, A, B, c.dir, vB);
+  }
+
+  for (let k = 0; k < count; k++) {
+    const c = contacts[k];
+    if (c.dropped) continue;
+    const A = c.attacker;
+    const B = c.target;
+    if (c.kind === 'invulnerable') A.mace.hitList.push(B.id);
+    else if (c.kind === 'hit') applyHit(w, A, B, c.point, c.out!, c.dir);
+    else {
+      applyParry(w, A, B, c.point, c.recoil);
+      // The parry ended this swing: its later contacts this tick never happen.
+      for (let m = k + 1; m < count; m++) if (contacts[m].attacker === A) contacts[m].dropped = true;
+    }
+  }
+
+  for (let k = 0; k < count; k++) {
+    const c = contacts[k];
+    if (!c.dropped && c.kind === 'hit' && c.out!.shockwave) shockwave(w, c.attacker, c.target, c.point);
   }
 }
 

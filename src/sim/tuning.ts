@@ -53,6 +53,13 @@ export interface Tuning {
     cooldown: number;
   };
   combat: {
+    /**
+     * Share of the target's own speed a strike is credited with (see combat.ts impactSpeed). Impact speed
+     * is min(|vA − vB|, |vA| + this · |vB|), so a standing swing at a diver only gets a sliver of the
+     * diver's speed, while a chase at equal speeds still barely nudges. Not applied between two bots joined
+     * by a latched grapple: they score the full |vA − vB|.
+     */
+    targetSpeedCredit: number;
     /** Below this impact speed (mph) a hit barely registers. */
     minimalHitMph: number;
     minimalHitInstability: number;
@@ -176,6 +183,7 @@ export function defaultTuning(): Tuning {
       cooldown: 0.2,
     },
     combat: {
+      targetSpeedCredit: 0.15,
       minimalHitMph: 15,
       minimalHitInstability: 1,
       instabilityScale: 0.9,
