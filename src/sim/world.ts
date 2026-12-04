@@ -26,7 +26,7 @@ import {
 import { applyHazards, detachRail, thrustersOnline, tryAttachRail, updateHeat, updateRail } from './heat';
 import { copyIntent, neutralIntent, type BotIntent } from './intent';
 import { resetMace, updateMaceHead, updateMaceInput } from './mace';
-import { applyControl, integrate } from './movement';
+import { applyControl, clampSpeed, integrate } from './movement';
 import { defaultTuning, type Tuning } from './tuning';
 
 /** Everything needed to rewind the simulation (rollback, reconciliation, replays). */
@@ -190,9 +190,13 @@ export class World {
     // Cable wrapping: every bot's pivots are settled before any cable is projected.
     for (const bot of bots) if (!bot.out) this.stepCableWrap(bot);
     for (const bot of bots) if (!bot.out) solveTether(this, bot, true); // also counts taut time, once a tick
+    // Latch conversion, the far end of a reel and the tether write velocity after integrate()'s speed cap:
+    // cap it again before collisions read it, and once more after the bumps and the second tether pass.
+    for (const bot of bots) if (!bot.out) clampSpeed(bot);
     for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
     this.collideBots();
     for (const bot of bots) if (!bot.out) solveTether(this, bot);
+    for (const bot of bots) if (!bot.out) clampSpeed(bot);
 
     for (const bot of bots) {
       if (bot.out || bot.hitstop > 0) continue;
@@ -258,8 +262,19 @@ export class World {
       applyControl(this, bot, intent, { jet: pressed('jet'), dash: pressed('dash'), dodge: pressed('dodge') });
       integrate(this, bot);
     }
-    // A launch is spent once the bot slows below wall-bounce speed (checked once per tick, after movement).
-    if (bot.launched && bot.vel.length() < this.tuning.combat.wallBounceMinSpeed) bot.launched = false;
+    // A launch is spent once the bot slows below wall-bounce speed, or once it is back on the ground out of
+    // hit-stun and no faster than it can run on its own (checked once per tick, after movement; `grounded`
+    // is from last tick's collideArena).
+    if (bot.launched) {
+      const c = this.tuning.combat;
+      const speed = bot.vel.length();
+      if (
+        speed < c.wallBounceMinSpeed ||
+        (bot.grounded && bot.hitstun <= 0 && speed <= profileOf(bot).maxGroundSpeed * c.launchSpentRunFactor)
+      ) {
+        bot.launched = false;
+      }
+    }
     copyIntent(intent, prev);
     bot.frozenHeld = tapsHeld(intent);
   }

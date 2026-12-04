@@ -147,12 +147,25 @@ export interface Bot {
   /** Part of the pending launch came from a hit or shockwave, not only clash pushes. */
   pendingLaunchHit: boolean;
   /**
-   * Flying from a hit or shockwave launch: barriers break and walls bounce it even after hit-stun
-   * ends. Ends when the bot propels itself (jump, jet burst, dash, dodge), latches a grapple, catches
-   * a rail, respawns or slows below `combat.wallBounceMinSpeed`. Touching the ground does not end it.
+   * One hit or shockwave part of the pending launch was stronger than `combat.knockOffSpeed` on its own
+   * (it knocked the bot off on contact), so the bot is `launched` when the launch lands.
+   */
+  pendingLaunchKnock: boolean;
+  /** Strength (m/s) of the hit or shockwave part that holds the kill credit; clash parts never count. */
+  pendingLaunchCredit: number;
+  /**
+   * Set when a launch holding a hit or shockwave stronger than `combat.knockOffSpeed` lands (judged per
+   * hit, like the knock-off): barriers break and walls bounce it, even after hit-stun ends. Ends when the
+   * bot propels itself (jump, jet burst, dash, dodge), latches a grapple, catches a rail, respawns, slows
+   * below `combat.wallBounceMinSpeed`, or is on the ground out of hit-stun and no faster than
+   * `combat.launchSpentRunFactor` × its top run speed. Hit-stun alone does not set it.
    */
   launched: boolean;
-  /** Hit-stun after a launch: reduced control. Also counts as launched for barriers and wall bounces. */
+  /**
+   * Hit-stun after a hit, shockwave or clash launch: reduced air control, no ground control, no jump, jet
+   * burst or dash, a gentler dodge brake, no rail catches. Does not count as launched for barriers or
+   * wall bounces.
+   */
   hitstun: number;
   /** Dodge evade frames: mace hits and hooks miss. */
   invuln: number;
@@ -227,6 +240,8 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
     pendingLaunch: new Vector3(),
     hasPendingLaunch: false,
     pendingLaunchHit: false,
+    pendingLaunchKnock: false,
+    pendingLaunchCredit: 0,
     launched: false,
     hitstun: 0,
     invuln: 0,

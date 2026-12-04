@@ -294,6 +294,31 @@ describe('simultaneous contacts do not depend on bot ids', () => {
     }
   });
 
+  it("a hit-stopped attacker's frozen mace does not clash with a live swing", () => {
+    const w = makeWorld(['strider', 'strider', 'strider'], (t) => (t.movement.gravity = 0));
+    placeBot(w, 2, [0, 20, 0]);
+    placeBot(w, 1, [2.6, 20, 0]);
+    placeBot(w, 0, [-1, 20, 3]);
+    const events: { e: SimEventOf<'clash'>; frozen: number[] }[] = [];
+    let hitstops: number[] = [];
+    w.onType('clash', (e) => events.push({ e, frozen: hitstops }));
+    const all = run(w, 60, (t, i) => {
+      hitstops = w.bots.map((b) => b.hitstop);
+      i[2].aim.copy(aimAt(w.bots[2].pos, w.bots[1].pos));
+      i[2].mace = t === 0;
+      i[0].aim.copy(aimAt(w.bots[0].pos, w.bots[2].pos));
+      i[0].mace = t === 3;
+    });
+    // A bot whose hit-stop outlasts this tick's decrement was frozen during the contact pass.
+    for (const c of events) {
+      expect(c.frozen[c.e.a]).toBeLessThanOrEqual(1 / TICK_RATE + 1e-9);
+      expect(c.frozen[c.e.b]).toBeLessThanOrEqual(1 / TICK_RATE + 1e-9);
+    }
+    const hits = ofType(all, 'hit').map((h) => `${h.attacker}>${h.target}`);
+    expect(hits).toContain('2>1');
+    expect(hits).toContain('0>2');
+  });
+
   it('the swing assist aims at where a rival was at the start of the tick, whichever bot moves first', () => {
     /** A rival flies past a bot that swings; `moverId` decides whether the rival steps before or after it. */
     const swingDirWith = (moverId: 0 | 1) => {

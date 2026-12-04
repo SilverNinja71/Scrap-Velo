@@ -30,7 +30,7 @@ export interface Tuning {
     dashMinSpeedAlongAim: number;
     dashHeat: number;
     dashCooldown: number;
-    /** Reduced control while launched (fraction of normal air accel). */
+    /** Reduced control during hit-stun (fraction of normal air accel). */
     hitstunControl: number;
   };
   grapple: {
@@ -132,6 +132,12 @@ export interface Tuning {
     bodyRestitution: number;
     wallBounceRestitution: number;
     wallBounceMinSpeed: number;
+    /**
+     * A launch is spent once the bot is on the ground, out of hit-stun and no faster than this multiple of
+     * its own top run speed: it is running on its own power again, so it no longer breaks barriers or
+     * bounces off walls. A real launch skidding along the floor faster than that stays launched.
+     */
+    launchSpentRunFactor: number;
   };
   defense: {
     parryWindow: number;
@@ -264,6 +270,7 @@ export function defaultTuning(): Tuning {
       bodyRestitution: 0.2,
       wallBounceRestitution: 0.45,
       wallBounceMinSpeed: 12,
+      launchSpentRunFactor: 1.1,
     },
     defense: {
       parryWindow: 0.3,

@@ -35,8 +35,9 @@ export type SimEvent =
       /** Target's Instability % after the hit. */
       instability: number;
       /**
-       * Launch strength in m/s: the velocity change this hit adds when the freeze ends (a target at
-       * rest leaves at this speed; see combat.ts applyLaunch).
+       * Launch strength in m/s, applied as a velocity change when the freeze ends: a target at rest
+       * leaves at this speed, and no target's velocity changes by more than twice it (see combat.ts
+       * applyLaunch).
        */
       knockback: number;
       /** Hit-stop seconds applied to both bots. */

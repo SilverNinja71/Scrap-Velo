@@ -119,6 +119,7 @@ export async function openDebugPanel(t: DebugTargets) {
   c.add(tuning.combat, 'meleeAssistRange', 0, 6, 0.25);
   c.add(tuning.arena, 'barrierBreakMph', 30, 120, 1);
   c.add(tuning.arena, 'barrierRequiresLaunch');
+  c.add(tuning.combat, 'launchSpentRunFactor', 0, 3, 0.05).name('launch spent at run speed ×');
 
   const d = gui.addFolder('Counterplay');
   d.add(tuning.defense, 'parryWindow', 0.05, 0.6, 0.01);

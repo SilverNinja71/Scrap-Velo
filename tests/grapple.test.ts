@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { DT, mph, NO_BOT, TICK_RATE, toMph } from '../src/sim/constants';
+import { DT, HARD_SPEED_CAP, mph, NO_BOT, TICK_RATE, toMph } from '../src/sim/constants';
 import { latch, muzzle, releaseGrapple, applyReel } from '../src/sim/grapple';
 import { defaultTuning, type Tuning } from '../src/sim/tuning';
 import type { World } from '../src/sim/world';
@@ -394,5 +394,25 @@ describe('the slingshot boost needs a real swing', () => {
     expect(rel[0].slingshot).toBe(true);
     expect(before).toBeGreaterThan(25);
     expect(rel[0].speedMph).toBeCloseTo(toMph(before + w.tuning.grapple.releaseBoost), 6);
+  });
+});
+
+describe('the hard speed cap holds at the end of every tick', () => {
+  it('a latch onto a rival flying the other way never leaves a bot over HARD_SPEED_CAP', () => {
+    const w = makeWorld(['strider', 'strider']);
+    placeBot(w, 0, [-20, 15, 0], [65, 0, 0]);
+    placeBot(w, 1, [20, 15, 0], [-65, 0, 0]);
+    let latched = false;
+    let maxSpeed = 0;
+    run(w, 30, (_t, i) => {
+      i[0].grapple = true;
+      i[0].aim.copy(aimAt(w.bots[0].pos, w.bots[1].pos));
+      i[0].lockTarget = 1;
+      for (const b of w.bots) maxSpeed = Math.max(maxSpeed, b.vel.length());
+      if (ofType(w.events, 'grappleLatch').length) latched = true;
+    });
+    for (const b of w.bots) maxSpeed = Math.max(maxSpeed, b.vel.length());
+    expect(latched).toBe(true);
+    expect(maxSpeed).toBeLessThanOrEqual(HARD_SPEED_CAP + 1e-9);
   });
 });

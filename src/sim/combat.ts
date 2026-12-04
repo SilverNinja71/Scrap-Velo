@@ -151,7 +151,10 @@ function knockOff(w: World, bot: Bot): void {
   }
 }
 
-/** Where a launch came from. Hits and shockwaves carry kill credit and mark the bot `launched`; clash pushes do neither. */
+/**
+ * Where a launch came from. Hits and shockwaves carry kill credit, and mark the bot `launched` when that
+ * one hit or shockwave is stronger than knockOffSpeed; clash pushes do neither.
+ */
 export type LaunchKind = 'hit' | 'shockwave' | 'clash';
 
 /**
@@ -159,23 +162,31 @@ export type LaunchKind = 'hit' | 'shockwave' | 'clash';
  * next tick if it is not frozen). Every hit, shockwave and clash push goes through here, so launches
  * that arrive while one is waiting (a tap during another hit's freeze, a shockwave on a frozen
  * bystander, two clashes at once) add up instead of overwriting each other, clamped to HARD_SPEED_CAP.
- * Kill credit moves to `by` unless the credited launch already waiting is stronger, so a tap cannot
- * steal a ring-out from the hit that caused it.
+ * Kill credit moves to `by` unless the credited launch already waiting (that one hit or shockwave, not
+ * the merged sum, so clash pushes never count) is stronger: a tap cannot steal a ring-out from the hit
+ * that caused it. Whether the bot ends up `launched` is decided per part too (pendingLaunchKnock), exactly
+ * as knock-off is.
  */
 export function addLaunch(w: World, target: Bot, launch: Vector3, by: number, kind: LaunchKind): void {
   const credited = kind !== 'clash';
-  const creditedWaiting = target.hasPendingLaunch && target.pendingLaunchHit;
-  const takesCredit = credited && (!creditedWaiting || launch.length() >= target.pendingLaunch.length());
-  if (target.hasPendingLaunch) target.pendingLaunch.add(launch);
-  else {
-    target.pendingLaunch.copy(launch);
+  const l = launch.length();
+  if (!target.hasPendingLaunch) {
+    target.pendingLaunch.set(0, 0, 0);
     target.hasPendingLaunch = true;
     target.pendingLaunchHit = false;
+    target.pendingLaunchKnock = false;
+    target.pendingLaunchCredit = 0;
   }
+  const takesCredit = credited && (!target.pendingLaunchHit || l >= target.pendingLaunchCredit);
+  target.pendingLaunch.add(launch);
   const len = target.pendingLaunch.length();
   if (len > HARD_SPEED_CAP) target.pendingLaunch.multiplyScalar(HARD_SPEED_CAP / len);
-  if (credited) target.pendingLaunchHit = true;
+  if (credited) {
+    target.pendingLaunchHit = true;
+    if (l > w.tuning.combat.knockOffSpeed) target.pendingLaunchKnock = true;
+  }
   if (takesCredit) {
+    target.pendingLaunchCredit = l;
     target.lastHitBy = by;
     target.lastHitTick = w.tick;
   }
@@ -184,10 +195,13 @@ export function addLaunch(w: World, target: Bot, launch: Vector3, by: number, ki
 const launchDir = new Vector3();
 
 /**
- * Lands a bot's pending launch. A launch changes velocity rather than replacing it: only the part of
- * the bot's own motion that opposes the launch is cancelled, then the launch is added. A target at
- * rest leaves at exactly the launch; a fast one keeps its speed plus the nudge, so a standing tap
- * cannot stop a slingshotting bot dead. integrate() still applies HARD_SPEED_CAP this tick.
+ * Lands a bot's pending launch. A launch changes velocity rather than replacing it: the part of the
+ * bot's own motion that opposes the launch is cancelled, but never more of it than the launch's own
+ * strength, then the launch is added. So a hit or shockwave changes velocity by at most twice its
+ * strength: a target at rest leaves at exactly the launch, and a fast one flying against it only loses
+ * as much speed as the hit had, so a standing tap cannot stop a slingshotting bot dead. A launch made
+ * only of clash pushes cancels the whole closing motion (a clash resets neutral spacing).
+ * integrate() still applies HARD_SPEED_CAP this tick.
  */
 export function applyLaunch(w: World, bot: Bot): void {
   if (!bot.hasPendingLaunch) return;
@@ -198,15 +212,18 @@ export function applyLaunch(w: World, bot: Bot): void {
   if (len > 1e-9) {
     launchDir.copy(launch).multiplyScalar(1 / len);
     const along = bot.vel.dot(launchDir);
-    if (along < 0) bot.vel.addScaledVector(launchDir, -along);
+    if (along < 0) bot.vel.addScaledVector(launchDir, bot.pendingLaunchHit ? Math.min(-along, len) : -along);
     bot.vel.add(launch);
   }
-  // Only a launch past knockOffSpeed (one that also knocks the bot off its cable, rail and swing) makes it
-  // a projectile that breaks barriers and bounces. A light tap leaves a fast bot flying on its own speed.
-  if (bot.pendingLaunchHit && len > w.tuning.combat.knockOffSpeed) bot.launched = true;
+  // Only a hit or shockwave past knockOffSpeed (one that also knocked the bot off its cable, rail and
+  // swing) makes it a projectile that breaks barriers and bounces. Light taps and clash pushes do not,
+  // however many of them add up in one freeze: a fast bot they nudge keeps flying on its own speed.
+  if (bot.pendingLaunchKnock) bot.launched = true;
   launch.set(0, 0, 0);
   bot.hasPendingLaunch = false;
   bot.pendingLaunchHit = false;
+  bot.pendingLaunchKnock = false;
+  bot.pendingLaunchCredit = 0;
   bot.grounded = false;
 }
 
@@ -275,6 +292,8 @@ function shockwave(w: World, attacker: Bot, target: Bot, point: Vector3): void {
  */
 function applyParry(w: World, attacker: Bot, defender: Bot, point: Vector3, recoil: Vector3): void {
   const d = w.tuning.defense;
+  // Rails do not protect: the rail would rebuild the grinder's velocity after the freeze, erasing the recoil.
+  if (attacker.rail.id >= 0) detachRail(w, attacker);
   attacker.vel.copy(recoil);
   attacker.mace.phase = 'recovery';
   attacker.mace.timer = w.tuning.combat.swingRecovery;
@@ -291,10 +310,6 @@ function applyParry(w: World, attacker: Bot, defender: Bot, point: Vector3, reco
 }
 
 /**
- * LB press: EMP Cable-Snap if an enemy cable is on you and the EMP is ready, otherwise open a parry
- * window. While the EMP cools down, LB parries even with a cable on you.
- */
-/**
  * What LB does right now: an EMP Cable-Snap while an enemy cable is on the bot and the EMP is ready,
  * otherwise a parry. The HUD reads this so its LB chip cannot drift from pressDefense.
  */
@@ -302,6 +317,10 @@ export function defenseAction(w: World, bot: Bot): 'emp' | 'parry' {
   return bot.empCooldown <= 0 && isTetheredByEnemy(w, bot) ? 'emp' : 'parry';
 }
 
+/**
+ * LB press: EMP Cable-Snap if an enemy cable is on you and the EMP is ready, otherwise open a parry
+ * window. While the EMP cools down, LB parries even with a cable on you.
+ */
 export function pressDefense(w: World, bot: Bot): void {
   const d = w.tuning.defense;
   if (defenseAction(w, bot) === 'emp') {
@@ -345,7 +364,8 @@ function clashPush(w: World, bot: Bot, away: Vector3, sign: number): void {
 }
 
 /**
- * Mace-to-Mace Clash: two live swings meet → both freeze 80 ms and bounce apart. Every pair is judged on
+ * Mace-to-Mace Clash: two live swings meet → both freeze 80 ms and bounce apart. A swing frozen in
+ * hit-stop is not live: its mace has not moved since the freeze began, so it cannot clash (as it cannot hit). Every pair is judged on
  * the swings as they stood when the pass began, then all clashes apply, so a bot in several clashes gets
  * every push (added up by addLaunch) and no pair is skipped because another clash came first.
  */
@@ -355,10 +375,10 @@ function checkClashes(w: World): void {
   let count = 0;
   for (let i = 0; i < bots.length; i++) {
     const A = bots[i];
-    if (A.out || A.mace.phase !== 'swing') continue;
+    if (A.out || A.hitstop > 0 || A.mace.phase !== 'swing') continue;
     for (let j = i + 1; j < bots.length; j++) {
       const B = bots[j];
-      if (B.out || B.mace.phase !== 'swing') continue;
+      if (B.out || B.hitstop > 0 || B.mace.phase !== 'swing') continue;
       a.subVectors(A.mace.prevPos, B.mace.prevPos);
       b.subVectors(A.mace.pos, B.mace.pos);
       const r = profileOf(A).maceRadius + profileOf(B).maceRadius;
