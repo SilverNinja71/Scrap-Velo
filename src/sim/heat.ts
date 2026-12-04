@@ -14,6 +14,7 @@ import type { World } from './world';
 export function addHeat(w: World, bot: Bot, amount: number, scaled = true): boolean {
   if (bot.overheat > 0) return false;
   bot.heat += scaled ? amount * profileOf(bot).heatGainMult : amount;
+  bot.coolDelay = w.tuning.heat.coolDelay;
   if (bot.heat >= 100) {
     bot.heat = 100;
     bot.overheat = w.tuning.heat.overheatStall;
@@ -36,6 +37,10 @@ export function updateHeat(w: World, bot: Bot): void {
       bot.heat = w.tuning.heat.heatAfterStall;
       w.emit({ type: 'overheatRecover', bot: bot.id });
     }
+    return;
+  }
+  if (bot.coolDelay > 0) {
+    bot.coolDelay -= DT;
     return;
   }
   bot.heat = Math.max(0, bot.heat - profileOf(bot).coolRate * DT);

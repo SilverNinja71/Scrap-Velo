@@ -174,4 +174,4 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // Handy for console tuning and for Section 2/3 teammates poking at state.
-Object.assign(window as unknown as Record<string, unknown>, { scrapVelo: { world, sandbox, rig } });
+Object.assign(window as unknown as Record<string, unknown>, { scrapVelo: { world, sandbox, rig, renderer } });

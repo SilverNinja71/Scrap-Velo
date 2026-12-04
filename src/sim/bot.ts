@@ -72,6 +72,8 @@ export interface Bot {
   heat: number;
   /** Seconds of overheat stall left; > 0 means thrusters are dead. */
   overheat: number;
+  /** Passive cooling waits this long after the last heat gain. */
+  coolDelay: number;
   /** Chassis Instability %, 0..300+. Replaces HP. */
   instability: number;
 
@@ -129,6 +131,7 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
     groundNormal: new Vector3(0, 1, 0),
     heat: 0,
     overheat: 0,
+    coolDelay: 0,
     instability: 0,
     hitstop: 0,
     pendingLaunch: new Vector3(),

@@ -1,1 +1,40 @@
-# Scrap-Velo
+# Scrap-Velo (Titan Swing)
+
+An aerial mech arena brawler for the browser. You grapple-swing through an orbital scrapyard and hit rivals with a tethered kinetic mace. **Momentum is damage**: a standing swing barely nudges, while an 80 mph slingshot dive launches a rival through the arena wall.
+
+Built for OpenGame Game Jam #1 with three.js, TypeScript and Vite. The build is a static site that runs offline.
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+```bash
+npm test
+```
+
+```bash
+npm run build
+```
+
+## Status
+
+| Section | Owner | State |
+|---|---|---|
+| 1. Core physics, combat systems & controls | Antonio's Claude | Playable sandbox: grapple, momentum damage, counterplay, heat loop, 3 chassis. See [docs/section1-core-systems.md](docs/section1-core-systems.md) |
+| 2. Game modes, AI sparring bots & networking | Arjun's Claude | Not started. Integration points are in the Section 1 doc |
+| 3. Art pipeline, arenas, audio/VFX & pitch | Antonio's Gemini | Not started. Greybox arena and placeholder bots/FX are in place |
+
+## Sandbox controls
+
+Click to capture the mouse, or plug in a controller.
+
+| Key | Action |
+|---|---|
+| H | Controls |
+| ` | Tuning panel |
+| R | Reset |
+| 1 / 2 / 3 | Valkyrie / Strider / Anvil |

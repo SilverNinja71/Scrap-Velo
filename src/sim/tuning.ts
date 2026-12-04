@@ -107,6 +107,8 @@ export interface Tuning {
     dodgeCooldown: number;
   };
   heat: {
+    /** Passive cooling pauses this long after any heat gain (s). */
+    coolDelay: number;
     overheatStall: number;
     heatAfterStall: number;
     forgeLift: number;
@@ -221,6 +223,7 @@ export function defaultTuning(): Tuning {
       dodgeCooldown: 0.5,
     },
     heat: {
+      coolDelay: 0.35,
       overheatStall: 2,
       heatAfterStall: 40,
       forgeLift: 55,

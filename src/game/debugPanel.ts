@@ -31,7 +31,9 @@ export async function openDebugPanel(t: DebugTargets) {
     colliders: false,
     reset: () => t.sandbox.resetAll(),
     resetTuning: () => {
-      Object.assign(tuning, defaultTuning());
+      // Copy group by group: the GUI is bound to the existing nested objects.
+      const fresh = defaultTuning();
+      for (const k of Object.keys(fresh) as (keyof typeof fresh)[]) Object.assign(tuning[k], fresh[k]);
       gui.controllersRecursive().forEach((c) => c.updateDisplay());
     },
     copyTuning: () => void navigator.clipboard?.writeText(JSON.stringify(tuning, null, 2)),
