@@ -1,0 +1,1086 @@
+{
+  "blender_version": "5.3.0",
+  "bots": {
+    "valkyrie": {
+      "node_count": 22,
+      "total_verts": 1936,
+      "total_faces": 1992,
+      "total_tris": 3572,
+      "bbox_min_m": [
+        -0.7573,
+        -0.6937,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.6,
+        0.4874,
+        1.95
+      ],
+      "dimensions_m": [
+        1.3573,
+        1.1811,
+        1.95
+      ],
+      "nodes": [
+        {
+          "name": "Valkyrie_Root",
+          "type": "EMPTY",
+          "parent": null,
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "name": "Core_Chassis",
+          "type": "MESH",
+          "parent": "Valkyrie_Root",
+          "local_pos": [
+            0.0,
+            0.0,
+            1.21
+          ],
+          "verts": 176,
+          "faces": 182,
+          "tris": 324
+        },
+        {
+          "name": "Inner_Frame_Struts",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "verts": 216,
+          "faces": 198,
+          "tris": 396
+        },
+        {
+          "name": "Reactor_Core_Emissive",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0924
+          ],
+          "verts": 116,
+          "faces": 186,
+          "tris": 220
+        },
+        {
+          "name": "Head_Unit",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.35
+          ],
+          "verts": 128,
+          "faces": 118,
+          "tris": 236
+        },
+        {
+          "name": "Visor_Emissive",
+          "type": "MESH",
+          "parent": "Head_Unit",
+          "local_pos": [
+            0.0,
+            -0.1372,
+            0.135
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88
+        },
+        {
+          "name": "Thruster_Pack",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.1632,
+            0.1188
+          ],
+          "verts": 96,
+          "faces": 104,
+          "tris": 176
+        },
+        {
+          "name": "Thruster_Nozzle_L",
+          "type": "MESH",
+          "parent": "Thruster_Pack",
+          "local_pos": [
+            0.1408,
+            0.1808,
+            -0.1936
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Thruster_Nozzle_R",
+          "type": "MESH",
+          "parent": "Thruster_Pack",
+          "local_pos": [
+            -0.1408,
+            0.1808,
+            -0.1936
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Arm_L",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.4,
+            0.0,
+            0.23
+          ],
+          "verts": 112,
+          "faces": 104,
+          "tris": 208
+        },
+        {
+          "name": "Arm_R",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            -0.4,
+            0.0,
+            0.23
+          ],
+          "verts": 112,
+          "faces": 104,
+          "tris": 208
+        },
+        {
+          "name": "Leg_L",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.2,
+            0.0,
+            -0.31
+          ],
+          "verts": 164,
+          "faces": 176,
+          "tris": 300
+        },
+        {
+          "name": "Leg_R",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            -0.2,
+            0.0,
+            -0.31
+          ],
+          "verts": 164,
+          "faces": 176,
+          "tris": 300
+        },
+        {
+          "name": "Mace_Tether_Anchor",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.06,
+            -0.13,
+            -0.6431
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Kinetic_Mace_Head",
+          "type": "MESH",
+          "parent": "Mace_Tether_Anchor",
+          "local_pos": [
+            -0.099,
+            -0.377,
+            -0.06
+          ],
+          "verts": 172,
+          "faces": 176,
+          "tris": 316
+        },
+        {
+          "name": "Armor_Dmg50_Pauldron_L",
+          "type": "MESH",
+          "parent": "Arm_L",
+          "local_pos": [
+            0.0735,
+            0.0,
+            0.0436
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 50
+        },
+        {
+          "name": "Armor_Dmg50_Pauldron_R",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.0735,
+            0.0,
+            0.0436
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 50
+        },
+        {
+          "name": "Armor_Dmg100_ChestPlate",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            -0.1796,
+            0.1019
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 100
+        },
+        {
+          "name": "Armor_Dmg100_BackShroud",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.1454,
+            0.072
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 100
+        },
+        {
+          "name": "Armor_Dmg150_ForearmGuard_L",
+          "type": "MESH",
+          "parent": "Arm_L",
+          "local_pos": [
+            0.1319,
+            -0.0376,
+            -0.4408
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        },
+        {
+          "name": "Armor_Dmg150_ForearmGuard_R",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.1319,
+            -0.0376,
+            -0.4408
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        },
+        {
+          "name": "Armor_Dmg150_CrestPlate",
+          "type": "MESH",
+          "parent": "Head_Unit",
+          "local_pos": [
+            0.0,
+            0.0153,
+            0.2952
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        }
+      ],
+      "glb_path": "/Users/lin/Documents/Obsidian Vault/Game Development/Open Game 100 grand 2026/Scrap Velo/Assets/Models/valkyrie.glb",
+      "glb_verification": {
+        "file_bytes": 298932,
+        "gltf_version": 2,
+        "glb_node_count": 22,
+        "glb_nodes": [
+          "Armor_Dmg50_Pauldron_L",
+          "Armor_Dmg150_ForearmGuard_L",
+          "Arm_L",
+          "Armor_Dmg50_Pauldron_R",
+          "Armor_Dmg150_ForearmGuard_R",
+          "Kinetic_Mace_Head",
+          "Mace_Tether_Anchor",
+          "Arm_R",
+          "Armor_Dmg100_BackShroud",
+          "Armor_Dmg100_ChestPlate",
+          "Armor_Dmg150_CrestPlate",
+          "Visor_Emissive",
+          "Head_Unit",
+          "Inner_Frame_Struts",
+          "Leg_L",
+          "Leg_R",
+          "Reactor_Core_Emissive",
+          "Thruster_Nozzle_L",
+          "Thruster_Nozzle_R",
+          "Thruster_Pack",
+          "Core_Chassis",
+          "Valkyrie_Root"
+        ],
+        "glb_mesh_count": 21,
+        "glb_skin_count": 0,
+        "glb_materials": [
+          "Mat_Valkyrie_Primary",
+          "Mat_Valkyrie_Secondary",
+          "Mat_Valkyrie_Frame",
+          "Mat_Valkyrie_Trim",
+          "Mat_Valkyrie_VisorCore",
+          "Mat_Valkyrie_ThrusterGlow"
+        ]
+      }
+    },
+    "strider": {
+      "node_count": 22,
+      "total_verts": 2102,
+      "total_faces": 2182,
+      "total_tris": 3884,
+      "bbox_min_m": [
+        -0.8842,
+        -0.8222,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.705,
+        0.5767,
+        2.15
+      ],
+      "dimensions_m": [
+        1.5892,
+        1.3989,
+        2.15
+      ],
+      "nodes": [
+        {
+          "name": "Strider_Root",
+          "type": "EMPTY",
+          "parent": null,
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "name": "Core_Chassis",
+          "type": "MESH",
+          "parent": "Strider_Root",
+          "local_pos": [
+            0.0,
+            0.0,
+            1.325
+          ],
+          "verts": 176,
+          "faces": 182,
+          "tris": 324
+        },
+        {
+          "name": "Inner_Frame_Struts",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "verts": 216,
+          "faces": 198,
+          "tris": 396
+        },
+        {
+          "name": "Reactor_Core_Emissive",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.105
+          ],
+          "verts": 116,
+          "faces": 186,
+          "tris": 220
+        },
+        {
+          "name": "Head_Unit",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.395
+          ],
+          "verts": 128,
+          "faces": 118,
+          "tris": 236
+        },
+        {
+          "name": "Visor_Emissive",
+          "type": "MESH",
+          "parent": "Head_Unit",
+          "local_pos": [
+            0.0,
+            -0.147,
+            0.1512
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44
+        },
+        {
+          "name": "Thruster_Pack",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.2016,
+            0.135
+          ],
+          "verts": 96,
+          "faces": 104,
+          "tris": 176
+        },
+        {
+          "name": "Thruster_Nozzle_L",
+          "type": "MESH",
+          "parent": "Thruster_Pack",
+          "local_pos": [
+            0.1664,
+            0.2128,
+            -0.22
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Thruster_Nozzle_R",
+          "type": "MESH",
+          "parent": "Thruster_Pack",
+          "local_pos": [
+            -0.1664,
+            0.2128,
+            -0.22
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Arm_L",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.47,
+            0.0,
+            0.255
+          ],
+          "verts": 112,
+          "faces": 104,
+          "tris": 208
+        },
+        {
+          "name": "Arm_R",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            -0.47,
+            0.0,
+            0.255
+          ],
+          "verts": 112,
+          "faces": 104,
+          "tris": 208
+        },
+        {
+          "name": "Leg_L",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.24,
+            0.0,
+            -0.345
+          ],
+          "verts": 164,
+          "faces": 176,
+          "tris": 300
+        },
+        {
+          "name": "Leg_R",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            -0.24,
+            0.0,
+            -0.345
+          ],
+          "verts": 164,
+          "faces": 176,
+          "tris": 300
+        },
+        {
+          "name": "Mace_Tether_Anchor",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.06,
+            -0.13,
+            -0.7079
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Kinetic_Mace_Head",
+          "type": "MESH",
+          "parent": "Mace_Tether_Anchor",
+          "local_pos": [
+            -0.121,
+            -0.4469,
+            -0.06
+          ],
+          "verts": 314,
+          "faces": 340,
+          "tris": 584
+        },
+        {
+          "name": "Armor_Dmg50_Pauldron_L",
+          "type": "MESH",
+          "parent": "Arm_L",
+          "local_pos": [
+            0.0844,
+            0.0,
+            0.0593
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 50
+        },
+        {
+          "name": "Armor_Dmg50_Pauldron_R",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.0844,
+            0.0,
+            0.0593
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 50
+        },
+        {
+          "name": "Armor_Dmg100_ChestPlate",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            -0.2166,
+            0.1147
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 100
+        },
+        {
+          "name": "Armor_Dmg100_BackShroud",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.1791,
+            0.0846
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 100
+        },
+        {
+          "name": "Armor_Dmg150_ForearmGuard_L",
+          "type": "MESH",
+          "parent": "Arm_L",
+          "local_pos": [
+            0.1557,
+            -0.037,
+            -0.4836
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        },
+        {
+          "name": "Armor_Dmg150_ForearmGuard_R",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.1557,
+            -0.037,
+            -0.4836
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        },
+        {
+          "name": "Armor_Dmg150_CrestPlate",
+          "type": "MESH",
+          "parent": "Head_Unit",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.3511
+          ],
+          "verts": 72,
+          "faces": 78,
+          "tris": 132,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        }
+      ],
+      "glb_path": "/Users/lin/Documents/Obsidian Vault/Game Development/Open Game 100 grand 2026/Scrap Velo/Assets/Models/strider.glb",
+      "glb_verification": {
+        "file_bytes": 323384,
+        "gltf_version": 2,
+        "glb_node_count": 22,
+        "glb_nodes": [
+          "Armor_Dmg50_Pauldron_L",
+          "Armor_Dmg150_ForearmGuard_L",
+          "Arm_L",
+          "Armor_Dmg50_Pauldron_R",
+          "Armor_Dmg150_ForearmGuard_R",
+          "Kinetic_Mace_Head",
+          "Mace_Tether_Anchor",
+          "Arm_R",
+          "Armor_Dmg100_BackShroud",
+          "Armor_Dmg100_ChestPlate",
+          "Armor_Dmg150_CrestPlate",
+          "Visor_Emissive",
+          "Head_Unit",
+          "Inner_Frame_Struts",
+          "Leg_L",
+          "Leg_R",
+          "Reactor_Core_Emissive",
+          "Thruster_Nozzle_L",
+          "Thruster_Nozzle_R",
+          "Thruster_Pack",
+          "Core_Chassis",
+          "Strider_Root"
+        ],
+        "glb_mesh_count": 21,
+        "glb_skin_count": 0,
+        "glb_materials": [
+          "Mat_Strider_Primary",
+          "Mat_Strider_Secondary",
+          "Mat_Strider_Frame",
+          "Mat_Strider_Trim",
+          "Mat_Strider_VisorCore",
+          "Mat_Strider_ThrusterGlow"
+        ]
+      }
+    },
+    "anvil": {
+      "node_count": 22,
+      "total_verts": 2150,
+      "total_faces": 2234,
+      "total_tris": 3972,
+      "bbox_min_m": [
+        -1.206,
+        -1.02,
+        0.0
+      ],
+      "bbox_max_m": [
+        0.9771,
+        0.7904,
+        2.4
+      ],
+      "dimensions_m": [
+        2.1831,
+        1.8104,
+        2.4
+      ],
+      "nodes": [
+        {
+          "name": "Anvil_Root",
+          "type": "EMPTY",
+          "parent": null,
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "name": "Core_Chassis",
+          "type": "MESH",
+          "parent": "Anvil_Root",
+          "local_pos": [
+            0.0,
+            0.0,
+            1.46
+          ],
+          "verts": 224,
+          "faces": 234,
+          "tris": 412
+        },
+        {
+          "name": "Inner_Frame_Struts",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "verts": 216,
+          "faces": 198,
+          "tris": 396
+        },
+        {
+          "name": "Reactor_Core_Emissive",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.1288
+          ],
+          "verts": 116,
+          "faces": 186,
+          "tris": 220
+        },
+        {
+          "name": "Head_Unit",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.0,
+            0.46
+          ],
+          "verts": 128,
+          "faces": 118,
+          "tris": 236
+        },
+        {
+          "name": "Visor_Emissive",
+          "type": "MESH",
+          "parent": "Head_Unit",
+          "local_pos": [
+            0.0,
+            -0.1666,
+            0.162
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44
+        },
+        {
+          "name": "Thruster_Pack",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.288,
+            0.1656
+          ],
+          "verts": 96,
+          "faces": 104,
+          "tris": 176
+        },
+        {
+          "name": "Thruster_Nozzle_L",
+          "type": "MESH",
+          "parent": "Thruster_Pack",
+          "local_pos": [
+            0.2368,
+            0.2912,
+            -0.2904
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Thruster_Nozzle_R",
+          "type": "MESH",
+          "parent": "Thruster_Pack",
+          "local_pos": [
+            -0.2368,
+            0.2912,
+            -0.2904
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Arm_L",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.66,
+            0.0,
+            0.3
+          ],
+          "verts": 112,
+          "faces": 104,
+          "tris": 208
+        },
+        {
+          "name": "Arm_R",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            -0.66,
+            0.0,
+            0.3
+          ],
+          "verts": 112,
+          "faces": 104,
+          "tris": 208
+        },
+        {
+          "name": "Leg_L",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.31,
+            0.0,
+            -0.42
+          ],
+          "verts": 164,
+          "faces": 176,
+          "tris": 300
+        },
+        {
+          "name": "Leg_R",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            -0.31,
+            0.0,
+            -0.42
+          ],
+          "verts": 164,
+          "faces": 176,
+          "tris": 300
+        },
+        {
+          "name": "Mace_Tether_Anchor",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.06,
+            -0.13,
+            -0.8183
+          ],
+          "verts": 64,
+          "faces": 52,
+          "tris": 120
+        },
+        {
+          "name": "Kinetic_Mace_Head",
+          "type": "MESH",
+          "parent": "Mace_Tether_Anchor",
+          "local_pos": [
+            -0.165,
+            -0.557,
+            -0.06
+          ],
+          "verts": 362,
+          "faces": 392,
+          "tris": 672
+        },
+        {
+          "name": "Armor_Dmg50_Pauldron_L",
+          "type": "MESH",
+          "parent": "Arm_L",
+          "local_pos": [
+            0.1101,
+            0.0,
+            0.0858
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 50
+        },
+        {
+          "name": "Armor_Dmg50_Pauldron_R",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.1101,
+            0.0,
+            0.0858
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 50
+        },
+        {
+          "name": "Armor_Dmg100_ChestPlate",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            -0.3108,
+            0.1384
+          ],
+          "verts": 48,
+          "faces": 52,
+          "tris": 88,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 100
+        },
+        {
+          "name": "Armor_Dmg100_BackShroud",
+          "type": "MESH",
+          "parent": "Core_Chassis",
+          "local_pos": [
+            0.0,
+            0.2557,
+            0.1082
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 100
+        },
+        {
+          "name": "Armor_Dmg150_ForearmGuard_L",
+          "type": "MESH",
+          "parent": "Arm_L",
+          "local_pos": [
+            0.2031,
+            -0.0357,
+            -0.5549
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        },
+        {
+          "name": "Armor_Dmg150_ForearmGuard_R",
+          "type": "MESH",
+          "parent": "Arm_R",
+          "local_pos": [
+            -0.2031,
+            -0.0357,
+            -0.5549
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        },
+        {
+          "name": "Armor_Dmg150_CrestPlate",
+          "type": "MESH",
+          "parent": "Head_Unit",
+          "local_pos": [
+            0.0,
+            -0.02,
+            0.39
+          ],
+          "verts": 24,
+          "faces": 26,
+          "tris": 44,
+          "origin_center_error_m": 0.0,
+          "damage_threshold": 150
+        }
+      ],
+      "glb_path": "/Users/lin/Documents/Obsidian Vault/Game Development/Open Game 100 grand 2026/Scrap Velo/Assets/Models/anvil.glb",
+      "glb_verification": {
+        "file_bytes": 333008,
+        "gltf_version": 2,
+        "glb_node_count": 22,
+        "glb_nodes": [
+          "Armor_Dmg50_Pauldron_L",
+          "Armor_Dmg150_ForearmGuard_L",
+          "Arm_L",
+          "Armor_Dmg50_Pauldron_R",
+          "Armor_Dmg150_ForearmGuard_R",
+          "Kinetic_Mace_Head",
+          "Mace_Tether_Anchor",
+          "Arm_R",
+          "Armor_Dmg100_BackShroud",
+          "Armor_Dmg100_ChestPlate",
+          "Armor_Dmg150_CrestPlate",
+          "Visor_Emissive",
+          "Head_Unit",
+          "Inner_Frame_Struts",
+          "Leg_L",
+          "Leg_R",
+          "Reactor_Core_Emissive",
+          "Thruster_Nozzle_L",
+          "Thruster_Nozzle_R",
+          "Thruster_Pack",
+          "Core_Chassis",
+          "Anvil_Root"
+        ],
+        "glb_mesh_count": 21,
+        "glb_skin_count": 0,
+        "glb_materials": [
+          "Mat_Anvil_Primary",
+          "Mat_Anvil_Trim",
+          "Mat_Anvil_Secondary",
+          "Mat_Anvil_Frame",
+          "Mat_Anvil_VisorCore",
+          "Mat_Anvil_ThrusterGlow"
+        ]
+      }
+    }
+  },
+  "blend_path": "/Users/lin/Documents/Obsidian Vault/Game Development/Open Game 100 grand 2026/Scrap Velo/Assets/Models/scrap_velo_bots.blend"
+}

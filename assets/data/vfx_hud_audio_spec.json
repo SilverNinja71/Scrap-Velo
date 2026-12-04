@@ -1,0 +1,1585 @@
+{
+  "schema_version": "1.0.0",
+  "project": "Scrap-Velo (Titan Swing)",
+  "section": "3.3",
+  "owner": "Gemini (Section 3.3 — Game Feel VFX, Diegetic HUD & Sound Design)",
+  "units": {
+    "speed_display": "mph",
+    "speed_physics": "m/s",
+    "mph_to_mps": 0.44704,
+    "time_short": "ms",
+    "time_long": "s",
+    "audio_gain": "dB",
+    "loudness": "LUFS"
+  },
+  "canonical_constants": {
+    "physics_tick_hz": 120,
+    "target_fps_min": 60,
+    "target_fps_max": 120,
+    "palette": {
+      "safety_orange": "#FF5A1F",
+      "cobalt_blue": "#1B6EF3",
+      "stark_white": "#F2F4F8",
+      "matte_charcoal": "#242830",
+      "industrial_steel_backdrop": "#3A414C",
+      "thruster_cyan": "#00E5FF",
+      "thruster_amber": "#FFB000",
+      "thruster_red": "#FF2A2A",
+      "hud_contrast_outline": "#12151A"
+    },
+    "speed_thresholds": {
+      "stationary_nudge_max_mph": 15.0,
+      "stationary_nudge_max_mps": 6.71,
+      "offscreen_threat_chevron_mph": 60.0,
+      "offscreen_threat_chevron_mps": 26.82,
+      "barrier_shatter_mph": 65.0,
+      "barrier_shatter_mps": 29.06,
+      "heavy_kinetic_mace_mph": 80.0,
+      "heavy_kinetic_mace_mps": 35.76,
+      "forge_rail_boost_mph": 90.0,
+      "forge_rail_boost_mps": 40.23,
+      "max_fov_reference_mph": 100.0,
+      "max_fov_reference_mps": 44.7
+    },
+    "combat_timings_s": {
+      "heavy_hit_stop_s": 0.06,
+      "mace_clash_hit_stop_s": 0.08,
+      "barrier_shatter_hit_stop_s": 0.04,
+      "overheat_stall_s": 2.0,
+      "emp_winch_stun_s": 1.5,
+      "missed_parry_cooldown_s": 4.0,
+      "parry_active_window_max_s": 0.3,
+      "air_brake_dodge_heat_cost_pct": 25.0
+    },
+    "instability_damage_stages": [
+      {
+        "stage_id": "stage_0_intact",
+        "min_pct": 0,
+        "max_pct": 49,
+        "visual_state": "Armor plates intact with clean matte hull paint",
+        "hud_color_hex": "#F2F4F8"
+      },
+      {
+        "stage_id": "stage_1_pauldron_shear",
+        "min_pct": 50,
+        "max_pct": 99,
+        "visual_state": "Outer pauldrons shear off on impact exposing matte charcoal inner frame struts",
+        "hud_color_hex": "#FFB000"
+      },
+      {
+        "stage_id": "stage_2_core_exposed",
+        "min_pct": 100,
+        "max_pct": 149,
+        "visual_state": "Glowing reactor core exposed with intermittent electrical sparks",
+        "hud_color_hex": "#FF5A1F"
+      },
+      {
+        "stage_id": "stage_3_critical_ringout",
+        "min_pct": 150,
+        "max_pct": null,
+        "visual_state": "Continuous red warning arcs and dark smoke trails signaling imminent one-hit ring-out",
+        "hud_color_hex": "#FF2A2A"
+      }
+    ]
+  },
+  "hit_stop": {
+    "implementation_rules": {
+      "time_scale_during_freeze": 0.02,
+      "use_unscaled_realtime_timer": true,
+      "monotonic_token_restore": true,
+      "skip_lower_priority_during_active_stop": true,
+      "allow_higher_priority_override": true,
+      "buffer_player_inputs_during_freeze": true,
+      "keep_camera_shake_and_ui_unscaled": true,
+      "audio_pitch_slowdown_enabled": false,
+      "max_hard_cap_ms": 80
+    },
+    "velocity_curve": [
+      {
+        "tier": "nudge",
+        "min_mph": 0.0,
+        "max_mph": 14.99,
+        "min_mps": 0.0,
+        "max_mps": 6.7,
+        "duration_ms_min": 0,
+        "duration_ms_max": 0,
+        "interpolation": "step",
+        "priority": 0
+      },
+      {
+        "tier": "glancing_transition",
+        "min_mph": 15.0,
+        "max_mph": 19.99,
+        "min_mps": 6.71,
+        "max_mps": 8.94,
+        "duration_ms_min": 10,
+        "duration_ms_max": 19,
+        "interpolation": "linear",
+        "priority": 1
+      },
+      {
+        "tier": "light_to_medium",
+        "min_mph": 20.0,
+        "max_mph": 45.0,
+        "min_mps": 8.94,
+        "max_mps": 20.12,
+        "duration_ms_min": 20,
+        "duration_ms_max": 35,
+        "interpolation": "linear",
+        "priority": 2
+      },
+      {
+        "tier": "high_momentum_ramp",
+        "min_mph": 45.01,
+        "max_mph": 59.99,
+        "min_mps": 20.12,
+        "max_mps": 26.82,
+        "duration_ms_min": 36,
+        "duration_ms_max": 44,
+        "interpolation": "linear",
+        "priority": 2
+      },
+      {
+        "tier": "hard_strike",
+        "min_mph": 60.0,
+        "max_mph": 79.99,
+        "min_mps": 26.82,
+        "max_mps": 35.76,
+        "duration_ms_min": 45,
+        "duration_ms_max": 55,
+        "interpolation": "linear",
+        "priority": 3
+      },
+      {
+        "tier": "heavy_kinetic_80mph",
+        "min_mph": 80.0,
+        "max_mph": null,
+        "min_mps": 35.76,
+        "max_mps": null,
+        "duration_ms_min": 60,
+        "duration_ms_max": 60,
+        "interpolation": "clamp",
+        "priority": 4
+      }
+    ],
+    "event_overrides": {
+      "mace_clash": {
+        "duration_ms": 80,
+        "priority": 5,
+        "time_scale": 0.01,
+        "description": "Mutual high-velocity Mace-to-Mace Kinetic Clash"
+      },
+      "barrier_shatter": {
+        "duration_ms": 40,
+        "priority": 3,
+        "time_scale": 0.03,
+        "description": "Bot launched through destructible perimeter barrier above 65 mph"
+      },
+      "magnetic_parry_deflect": {
+        "duration_ms": 50,
+        "priority": 4,
+        "time_scale": 0.02,
+        "description": "Timed LB Hold magnetic pulse deflects incoming strike"
+      },
+      "emp_cable_snap": {
+        "duration_ms": 25,
+        "priority": 2,
+        "time_scale": 0.05,
+        "description": "LB Tap severs rival grapple cable and stuns winch"
+      },
+      "ring_out_ko": {
+        "duration_ms": 70,
+        "priority": 5,
+        "time_scale": 0.02,
+        "description": "Bot crosses arena abyss boundary after kinetic launch"
+      }
+    },
+    "archetype_duration_modifiers": {
+      "valkyrie": {
+        "multiplier": 0.9,
+        "heavy_cap_ms": 60
+      },
+      "strider": {
+        "multiplier": 1.0,
+        "heavy_cap_ms": 60
+      },
+      "anvil": {
+        "multiplier": 1.1,
+        "heavy_cap_ms": 68
+      }
+    }
+  },
+  "camera_shake": {
+    "model": "trauma_squared_summed_sines_with_directional_punch",
+    "formula": "offset = directional_punch_offset + max_translation_m * (trauma^2 * user_strength) * vec3(sin(t*1.7), sin(t*2.3), sin(t*1.3))",
+    "trauma_exponent": 2.0,
+    "trauma_min": 0.0,
+    "trauma_max": 1.0,
+    "decay_rate_per_sec": 1.5,
+    "use_unscaled_time": true,
+    "apply_to_camera_offset_only": true,
+    "snap_to_zero_at_rest": true,
+    "oscillator_base_rad_per_sec": 30.0,
+    "oscillator_frequency_multipliers": {
+      "x": 1.7,
+      "y": 2.3,
+      "z": 1.3,
+      "roll": 1.1
+    },
+    "max_translation_m": {
+      "x": 0.34,
+      "y": 0.24,
+      "z": 0.14
+    },
+    "max_roll_deg": 4.2,
+    "max_roll_rad": 0.0733,
+    "directional_punch": {
+      "enabled": true,
+      "vector_source": "strike_normal_camera_space",
+      "bias_weight": 0.65,
+      "max_kick_m": 0.45,
+      "attack_ms": 18,
+      "decay_ms": 140,
+      "easing": "ease_out_cubic"
+    },
+    "accessibility_strength_presets": {
+      "full": 1.0,
+      "reduced": 0.25,
+      "off": 0.0
+    },
+    "trauma_per_event": {
+      "grapple_latch": {
+        "trauma": 0.14,
+        "directional_kick_scale": 0.2
+      },
+      "air_brake_dodge": {
+        "trauma": 0.18,
+        "directional_kick_scale": 0.35
+      },
+      "mace_light_tap": {
+        "trauma": 0.2,
+        "directional_kick_scale": 0.3
+      },
+      "emp_cable_snap": {
+        "trauma": 0.28,
+        "directional_kick_scale": 0.4
+      },
+      "overheat_stall": {
+        "trauma": 0.32,
+        "directional_kick_scale": 0.15
+      },
+      "mace_medium_hit": {
+        "trauma": 0.45,
+        "directional_kick_scale": 0.6
+      },
+      "magnetic_parry_deflect": {
+        "trauma": 0.52,
+        "directional_kick_scale": 0.75
+      },
+      "barrier_shatter": {
+        "trauma": 0.62,
+        "directional_kick_scale": 0.8
+      },
+      "mace_heavy_80mph": {
+        "trauma": 0.78,
+        "directional_kick_scale": 1.0
+      },
+      "mace_clash": {
+        "trauma": 0.88,
+        "directional_kick_scale": 0.85
+      },
+      "ring_out_ko": {
+        "trauma": 0.82,
+        "directional_kick_scale": 0.5
+      },
+      "core_dunk_goal": {
+        "trauma": 0.9,
+        "directional_kick_scale": 0.6
+      }
+    }
+  },
+  "particles": {
+    "global_budgets": {
+      "max_simultaneous_gpu_particles": 1800,
+      "max_simultaneous_rigid_debris_chunks": 48,
+      "debris_lifetime_cap_s": 2.4,
+      "lod_distance_cull_m": 160.0
+    },
+    "emitters": [
+      {
+        "id": "vfx_directional_spark_burst",
+        "trigger_event": "on_mace_impact",
+        "space": "world",
+        "direction_mode": "inherit_struck_bot_launch_vector",
+        "launch_vector_inheritance": 0.75,
+        "cone_half_angle_deg": 24.0,
+        "count_scaling": {
+          "formula": "round(lerp(8, 56, clamp((speed_mph - 15) / 65, 0, 1))) + (speed_mph >= 80 ? 12 : 0)",
+          "min_count": 8,
+          "medium_45mph_count": 30,
+          "heavy_80mph_count": 68,
+          "max_count": 72
+        },
+        "initial_speed_mps": {
+          "min": 12.0,
+          "max": 34.0,
+          "velocity_add_multiplier": 0.6
+        },
+        "lifetime_s": {
+          "min": 0.18,
+          "max": 0.48
+        },
+        "size_m": {
+          "start": 0.09,
+          "end": 0.015,
+          "velocity_stretch_factor": 0.065
+        },
+        "colors_hex": {
+          "core": "#F2F4F8",
+          "mid": "#FFB000",
+          "tail": "#FF5A1F"
+        },
+        "emissive_intensity": 4.2,
+        "gravity_mps2": -14.0,
+        "drag": 1.6,
+        "reduced_flash_emissive_cap": 1.8
+      },
+      {
+        "id": "vfx_armor_shear_stage_1_pauldron",
+        "trigger_event": "on_instability_threshold_50",
+        "space": "world",
+        "direction_mode": "outward_normal_plus_launch_vector",
+        "launch_vector_inheritance": 0.45,
+        "rigid_debris_count": {
+          "min": 2,
+          "max": 4
+        },
+        "secondary_spark_count": 18,
+        "initial_speed_mps": {
+          "min": 8.0,
+          "max": 18.0
+        },
+        "angular_velocity_deg_s": {
+          "min": 180.0,
+          "max": 540.0
+        },
+        "lifetime_s": {
+          "min": 1.4,
+          "max": 2.2
+        },
+        "size_m": {
+          "start": 0.35,
+          "end": 0.0
+        },
+        "colors_hex": {
+          "hull_chunk": "archetype_primary",
+          "inner_strut": "#242830",
+          "spark": "#FFB000"
+        },
+        "emissive_intensity": 2.4,
+        "gravity_mps2": -18.0,
+        "drag": 0.4,
+        "reduced_flash_emissive_cap": 1.4
+      },
+      {
+        "id": "vfx_armor_damage_stage_2_core_sparks",
+        "trigger_event": "on_instability_threshold_100_loop",
+        "space": "local_chassis_core_socket",
+        "direction_mode": "hemisphere_outward",
+        "launch_vector_inheritance": 0.2,
+        "burst_interval_s": {
+          "min": 0.45,
+          "max": 0.9
+        },
+        "burst_count": {
+          "min": 6,
+          "max": 12
+        },
+        "initial_speed_mps": {
+          "min": 4.0,
+          "max": 10.5
+        },
+        "lifetime_s": {
+          "min": 0.16,
+          "max": 0.34
+        },
+        "size_m": {
+          "start": 0.06,
+          "end": 0.01
+        },
+        "colors_hex": {
+          "core_glow": "#FF5A1F",
+          "spark": "#FFB000"
+        },
+        "emissive_intensity": 3.2,
+        "gravity_mps2": -12.0,
+        "drag": 1.2,
+        "reduced_flash_emissive_cap": 1.6
+      },
+      {
+        "id": "vfx_armor_damage_stage_3_critical_arcs_smoke",
+        "trigger_event": "on_instability_threshold_150_loop",
+        "space": "world_trailing_from_chassis",
+        "direction_mode": "chassis_wake_ribbon",
+        "launch_vector_inheritance": 0.15,
+        "smoke_spawn_rate_per_sec": 22.0,
+        "warning_arc_rate_per_sec": 3.0,
+        "initial_speed_mps": {
+          "min": 1.5,
+          "max": 4.5
+        },
+        "lifetime_s": {
+          "min": 0.45,
+          "max": 0.95
+        },
+        "size_m": {
+          "start": 0.28,
+          "end": 0.95
+        },
+        "colors_hex": {
+          "warning_arc": "#FF2A2A",
+          "arc_core": "#F2F4F8",
+          "smoke_matte": "#242830"
+        },
+        "emissive_intensity": 3.8,
+        "gravity_mps2": 1.8,
+        "drag": 2.4,
+        "reduced_flash_emissive_cap": 1.5
+      },
+      {
+        "id": "vfx_heavy_impact_shockwave_ring",
+        "trigger_event": "on_mace_impact_80mph_plus",
+        "min_speed_mph": 80.0,
+        "space": "world",
+        "direction_mode": "aligned_to_strike_normal",
+        "launch_vector_inheritance": 0.0,
+        "mesh_type": "expanding_torus_and_ring_quad",
+        "radius_m": {
+          "start": 0.45,
+          "end": 9.0,
+          "easing": "ease_out_quart"
+        },
+        "lifetime_s": {
+          "min": 0.26,
+          "max": 0.3
+        },
+        "colors_hex": {
+          "inner_flash": "#F2F4F8",
+          "outer_rim": "#FF5A1F"
+        },
+        "emissive_intensity": 4.8,
+        "screen_refraction_strength": 0.04,
+        "reduced_flash_emissive_cap": 1.6
+      },
+      {
+        "id": "vfx_grapple_latch_magnetic_flash",
+        "trigger_event": "on_grapple_latch",
+        "space": "world_anchor_point",
+        "direction_mode": "surface_normal_ring",
+        "launch_vector_inheritance": 0.0,
+        "count": 14,
+        "ring_radius_m": {
+          "start": 0.15,
+          "end": 1.4
+        },
+        "initial_speed_mps": {
+          "min": 5.0,
+          "max": 12.0
+        },
+        "lifetime_s": {
+          "min": 0.12,
+          "max": 0.22
+        },
+        "size_m": {
+          "start": 0.06,
+          "end": 0.01
+        },
+        "colors_hex": {
+          "magnetic_ring": "#1B6EF3",
+          "core_spark": "#F2F4F8",
+          "accent": "#00E5FF"
+        },
+        "emissive_intensity": 3.4,
+        "gravity_mps2": 0.0,
+        "drag": 4.0,
+        "reduced_flash_emissive_cap": 1.6
+      },
+      {
+        "id": "vfx_emp_cable_snap_arc",
+        "trigger_event": "on_emp_cable_snap",
+        "space": "world_spline_and_winch",
+        "direction_mode": "along_severed_tether_and_radial",
+        "launch_vector_inheritance": 0.0,
+        "bolt_segments": 16,
+        "radial_spark_count": 26,
+        "winch_stun_crackle_duration_s": 1.5,
+        "initial_speed_mps": {
+          "min": 7.0,
+          "max": 16.0
+        },
+        "lifetime_s": {
+          "min": 0.24,
+          "max": 0.38
+        },
+        "size_m": {
+          "start": 0.12,
+          "end": 0.02
+        },
+        "colors_hex": {
+          "arc_outer": "#00E5FF",
+          "arc_core": "#F2F4F8",
+          "field_tint": "#1B6EF3"
+        },
+        "emissive_intensity": 4.4,
+        "gravity_mps2": 0.0,
+        "drag": 3.5,
+        "reduced_flash_emissive_cap": 1.7
+      },
+      {
+        "id": "vfx_magnetic_pulse_parry_wave",
+        "trigger_event": "on_magnetic_parry_deflect",
+        "space": "local_defender_origin",
+        "direction_mode": "facing_incoming_strike_normal",
+        "launch_vector_inheritance": 0.0,
+        "mesh_type": "hex_grid_hemisphere_wave",
+        "radius_m": {
+          "start": 0.5,
+          "end": 4.2,
+          "easing": "ease_out_expo"
+        },
+        "spark_ring_count": 22,
+        "lifetime_s": {
+          "min": 0.22,
+          "max": 0.28
+        },
+        "colors_hex": {
+          "hex_grid": "#1B6EF3",
+          "leading_edge": "#00E5FF",
+          "deflect_flash": "#F2F4F8"
+        },
+        "emissive_intensity": 4.0,
+        "reduced_flash_emissive_cap": 1.6
+      },
+      {
+        "id": "vfx_molten_forge_ember_trail",
+        "trigger_event": "on_forge_vent_or_rail_boost",
+        "space": "world_trailing_from_thrusters",
+        "direction_mode": "opposite_bot_velocity",
+        "launch_vector_inheritance": -0.25,
+        "spawn_rate_per_sec": {
+          "base": 24.0,
+          "at_90mph_plus": 64.0
+        },
+        "initial_speed_mps": {
+          "min": 3.0,
+          "max": 9.0
+        },
+        "lifetime_s": {
+          "min": 0.35,
+          "max": 0.85
+        },
+        "size_m": {
+          "start": 0.08,
+          "end": 0.015
+        },
+        "colors_hex": {
+          "ember_hot": "#FFB000",
+          "ember_core": "#FF5A1F",
+          "ash_fade": "#242830"
+        },
+        "emissive_intensity": 3.6,
+        "gravity_mps2": 3.2,
+        "drag": 1.4,
+        "reduced_flash_emissive_cap": 1.8
+      },
+      {
+        "id": "vfx_coolant_waterfall_steam_plume",
+        "trigger_event": "on_coolant_waterfall_contact",
+        "space": "world",
+        "direction_mode": "radial_billow_plus_updraft",
+        "launch_vector_inheritance": 0.35,
+        "burst_count_on_vent": 32,
+        "continuous_rate_per_sec": 28.0,
+        "initial_speed_mps": {
+          "min": 3.5,
+          "max": 11.0
+        },
+        "lifetime_s": {
+          "min": 0.55,
+          "max": 1.2
+        },
+        "size_m": {
+          "start": 0.45,
+          "end": 2.1
+        },
+        "colors_hex": {
+          "steam_primary": "#F2F4F8",
+          "coolant_tint": "#00E5FF"
+        },
+        "emissive_intensity": 1.1,
+        "gravity_mps2": 2.6,
+        "drag": 2.8,
+        "reduced_flash_emissive_cap": 1.0
+      },
+      {
+        "id": "vfx_destructible_barrier_shatter",
+        "trigger_event": "on_barrier_shatter",
+        "min_speed_mph": 65.0,
+        "space": "world",
+        "direction_mode": "inherit_bot_launch_vector_wide_cone",
+        "launch_vector_inheritance": 0.85,
+        "cone_half_angle_deg": 34.0,
+        "rigid_shard_count": {
+          "min": 12,
+          "max": 20
+        },
+        "spark_count": 36,
+        "dust_puff_count": 10,
+        "initial_speed_mps": {
+          "min": 14.0,
+          "max": 32.0
+        },
+        "angular_velocity_deg_s": {
+          "min": 140.0,
+          "max": 480.0
+        },
+        "lifetime_s": {
+          "min": 1.5,
+          "max": 2.4
+        },
+        "size_m": {
+          "start": 0.48,
+          "end": 0.0
+        },
+        "colors_hex": {
+          "steel_shard": "#3A414C",
+          "hazard_stripe": "#FF5A1F",
+          "inner_metal": "#242830",
+          "spark": "#FFB000"
+        },
+        "emissive_intensity": 3.0,
+        "gravity_mps2": -16.0,
+        "drag": 0.5,
+        "reduced_flash_emissive_cap": 1.6
+      },
+      {
+        "id": "vfx_mace_clash_spark_fountain",
+        "trigger_event": "on_mace_clash",
+        "space": "world_weapon_midpoint",
+        "direction_mode": "bi_directional_planar_disc",
+        "launch_vector_inheritance": 0.0,
+        "count": 64,
+        "initial_speed_mps": {
+          "min": 14.0,
+          "max": 30.0
+        },
+        "lifetime_s": {
+          "min": 0.22,
+          "max": 0.52
+        },
+        "size_m": {
+          "start": 0.1,
+          "end": 0.02
+        },
+        "colors_hex": {
+          "core": "#F2F4F8",
+          "mid": "#00E5FF",
+          "outer": "#FFB000"
+        },
+        "emissive_intensity": 4.6,
+        "gravity_mps2": -12.0,
+        "drag": 1.8,
+        "reduced_flash_emissive_cap": 1.8
+      },
+      {
+        "id": "vfx_air_brake_retro_burst",
+        "trigger_event": "on_air_brake_dodge",
+        "space": "local_lateral_nozzles",
+        "direction_mode": "opposite_dodge_impulse",
+        "launch_vector_inheritance": 0.0,
+        "count": 18,
+        "initial_speed_mps": {
+          "min": 10.0,
+          "max": 20.0
+        },
+        "lifetime_s": {
+          "min": 0.14,
+          "max": 0.26
+        },
+        "size_m": {
+          "start": 0.18,
+          "end": 0.42
+        },
+        "colors_hex": {
+          "plume_core": "#F2F4F8",
+          "plume_edge": "#FFB000"
+        },
+        "emissive_intensity": 2.8,
+        "gravity_mps2": 0.0,
+        "drag": 5.0,
+        "reduced_flash_emissive_cap": 1.4
+      }
+    ]
+  },
+  "diegetic_hud": {
+    "layout_policy": {
+      "reference_resolution": {
+        "width": 1920,
+        "height": 1080
+      },
+      "scaling_mode": "expand_anchor_corners_outward",
+      "unity_canvas_scaler_match": 0.5,
+      "godot_stretch_mode": "canvas_items",
+      "godot_stretch_aspect": "expand",
+      "safe_area_margin_pct": 0.05,
+      "safe_area_px_at_1080p": {
+        "left": 96,
+        "right": 96,
+        "top": 54,
+        "bottom": 54
+      },
+      "recompute_safe_area_on_resize_only": true,
+      "event_driven_updates": true,
+      "push_initial_state_on_connect": true
+    },
+    "thruster_heat_ramp": {
+      "range_pct": [0, 100],
+      "air_brake_dodge_cost_pct": 25,
+      "coolant_waterfall_reset_pct": 0,
+      "bands": [
+        {
+          "band_id": "cool",
+          "min_pct": 0,
+          "max_pct": 59,
+          "color_hex": "#00E5FF",
+          "emissive_intensity": 2.0,
+          "flicker_hz": 0.0,
+          "exhaust_length_scale": 1.0,
+          "secondary_shape_cue": "steady_smooth_cone"
+        },
+        {
+          "band_id": "warning",
+          "min_pct": 60,
+          "max_pct": 84,
+          "color_hex": "#FFB000",
+          "emissive_intensity": 2.8,
+          "flicker_hz": 0.0,
+          "exhaust_length_scale": 1.2,
+          "secondary_shape_cue": "segmented_heat_rings"
+        },
+        {
+          "band_id": "critical",
+          "min_pct": 85,
+          "max_pct": 100,
+          "color_hex": "#FF2A2A",
+          "emissive_intensity": 3.8,
+          "flicker_hz": 12.0,
+          "reduced_flashing_flicker_hz": 2.0,
+          "exhaust_length_scale": 1.38,
+          "secondary_shape_cue": "jagged_warning_sparks_and_vent_flaps_open"
+        }
+      ],
+      "overheat_stall_state": {
+        "duration_s": 2.0,
+        "nozzle_color_hex": "#242830",
+        "vent_steam_color_hex": "#F2F4F8",
+        "emissive_intensity": 0.15,
+        "diegetic_lock_icon": "crossed_flame_bar",
+        "hud_bar_drain_animation": "linear_reverse_2s"
+      }
+    },
+    "instability_readout": {
+      "anchor_preset": "bottom_left_safe_area",
+      "multiplayer_corner_slots": [
+        "bottom_left",
+        "bottom_right",
+        "top_left",
+        "top_right"
+      ],
+      "safe_margin_px_at_1080p": {
+        "horizontal": 96,
+        "vertical": 54
+      },
+      "typography": {
+        "font_style": "condensed_industrial_tabular_numerals",
+        "percent_numeral_px_at_1080p": 68,
+        "percent_symbol_px_at_1080p": 36,
+        "label_px_at_1080p": 26,
+        "outline_px": 2.5,
+        "outline_color_hex": "#12151A",
+        "drop_shadow_alpha": 0.65
+      },
+      "spring_punch_tween": {
+        "trigger_event": "on_instability_increased",
+        "use_unscaled_time": true,
+        "kill_previous_tween_on_retrigger": true,
+        "snap_to_rest_scale": 1.0,
+        "light_hit_peak_scale": 1.24,
+        "heavy_80mph_peak_scale": 1.46,
+        "duration_s": 0.22,
+        "transition": "back",
+        "ease": "out"
+      },
+      "color_ramp": [
+        {
+          "stage_id": "stage_0_intact",
+          "min_pct": 0,
+          "max_pct": 49,
+          "color_hex": "#F2F4F8",
+          "pulse_hz": 0.0,
+          "secondary_icon": "intact_hex_hull"
+        },
+        {
+          "stage_id": "stage_1_pauldron_shear",
+          "min_pct": 50,
+          "max_pct": 99,
+          "color_hex": "#FFB000",
+          "pulse_hz": 0.0,
+          "secondary_icon": "cracked_pauldron_chevron"
+        },
+        {
+          "stage_id": "stage_2_core_exposed",
+          "min_pct": 100,
+          "max_pct": 149,
+          "color_hex": "#FF5A1F",
+          "pulse_hz": 1.2,
+          "secondary_icon": "exposed_reactor_triangle"
+        },
+        {
+          "stage_id": "stage_3_critical_ringout",
+          "min_pct": 150,
+          "max_pct": null,
+          "color_hex": "#FF2A2A",
+          "pulse_hz": 2.5,
+          "reduced_flashing_pulse_hz": 0.0,
+          "secondary_icon": "critical_hazard_diamond_double_border"
+        }
+      ]
+    },
+    "offscreen_threat_chevrons": {
+      "trigger_closing_speed_mph": 60.0,
+      "trigger_closing_speed_mps": 26.82,
+      "require_outside_viewport_frustum": true,
+      "max_simultaneous_chevrons": 3,
+      "elliptical_safe_band": {
+        "radius_x_viewport_fraction": 0.41,
+        "radius_y_viewport_fraction": 0.39,
+        "clamp_inside_safe_area": true,
+        "rotate_tip_toward_threat": true
+      },
+      "urgency_pulse_by_tti": [
+        {
+          "band": "distant_dive",
+          "tti_min_s": 1.5,
+          "tti_max_s": 3.0,
+          "pulse_hz": 1.0,
+          "scale": 0.9,
+          "opacity": 0.78
+        },
+        {
+          "band": "closing_fast",
+          "tti_min_s": 0.75,
+          "tti_max_s": 1.49,
+          "pulse_hz": 2.0,
+          "scale": 1.12,
+          "opacity": 0.92
+        },
+        {
+          "band": "imminent_impact",
+          "tti_min_s": 0.0,
+          "tti_max_s": 0.74,
+          "pulse_hz": 3.0,
+          "reduced_flashing_pulse_hz": 0.0,
+          "scale": 1.35,
+          "opacity": 1.0,
+          "audio_cue_id": "sfx_offscreen_threat_ping"
+        }
+      ],
+      "archetype_coding": {
+        "valkyrie": {
+          "fill_hex": "#FF5A1F",
+          "outline_hex": "#12151A",
+          "shape_pattern": "double_needle_chevron",
+          "tag_letter": "V"
+        },
+        "strider": {
+          "fill_hex": "#1B6EF3",
+          "outline_hex": "#12151A",
+          "shape_pattern": "standard_single_chevron",
+          "tag_letter": "S"
+        },
+        "anvil": {
+          "fill_hex": "#F2F4F8",
+          "inner_core_hex": "#242830",
+          "outline_hex": "#FFB000",
+          "shape_pattern": "wide_blunt_block_chevron",
+          "tag_letter": "A"
+        }
+      }
+    },
+    "reticle_states": {
+      "center_anchor": "viewport_center",
+      "outline_px": 2.0,
+      "outline_color_hex": "#12151A",
+      "states": {
+        "no_lock": {
+          "color_hex": "#F2F4F8",
+          "opacity": 0.55,
+          "outer_radius_px": 14,
+          "geometry": "four_cardinal_ticks_open_center"
+        },
+        "magnetic_snap_ready": {
+          "color_hex": "#1B6EF3",
+          "center_dot_hex": "#00E5FF",
+          "opacity": 0.95,
+          "outer_radius_px": 22,
+          "snap_tween_s": 0.08,
+          "geometry": "rotated_diamond_brackets_closed_center"
+        },
+        "grapple_active_tension": {
+          "low_tension_hex": "#00E5FF",
+          "high_tension_hex": "#FFB000",
+          "snap_risk_hex": "#FF5A1F",
+          "opacity": 1.0,
+          "ring_radius_px": 28,
+          "ring_thickness_px": 4,
+          "geometry": "radial_tension_ring_plus_anchor_pip"
+        },
+        "target_lock_r3": {
+          "color_hex": "#F2F4F8",
+          "accent_hex": "#00E5FF",
+          "opacity": 0.85,
+          "bracket_padding_px": 18,
+          "geometry": "soft_world_projected_corner_brackets",
+          "preserves_manual_grapple_aim": true
+        },
+        "parry_cooldown_arc": {
+          "cooldown_duration_s": 4.0,
+          "draining_hex": "#FF5A1F",
+          "ready_flash_hex": "#F2F4F8",
+          "arc_radius_px": 36,
+          "arc_span_deg": 120,
+          "arc_position": "bottom_semicircle",
+          "emp_winch_stun_duration_s": 1.5,
+          "emp_stun_overlay_hex": "#00E5FF",
+          "emp_stun_icon": "crossed_lightning_winch"
+        }
+      }
+    },
+    "accessibility": {
+      "min_font_size_tv_console_1080p_px": 26,
+      "min_font_size_pc_1080p_px": 18,
+      "ui_scale_slider": {
+        "min": 0.75,
+        "default": 1.0,
+        "max": 2.0,
+        "step": 0.05
+      },
+      "min_text_contrast_ratio": 4.5,
+      "min_key_visual_contrast_ratio": 3.0,
+      "high_contrast_outline_default_enabled": true,
+      "high_contrast_outline_px": 2.5,
+      "high_contrast_outline_hex": "#12151A",
+      "wcag_2_3_1_max_large_flash_hz": 3.0,
+      "reduce_flashing_toggle_default": false,
+      "reduced_shake_toggle_default": false,
+      "colorblind_safe_secondary_cues": true,
+      "gamepad_focus_on_open": true,
+      "modal_focus_trap": true,
+      "menu_architecture": "screen_stack"
+    }
+  },
+  "audio": {
+    "loudness_standards": {
+      "desktop_console_integrated_lufs": -24.0,
+      "desktop_console_tolerance_lu": 2.0,
+      "portable_mobile_integrated_lufs": -18.0,
+      "true_peak_ceiling_dbtp": -1.0,
+      "sample_rate_hz": 48000,
+      "master_limiter_threshold_db": -1.0,
+      "master_limiter_release_ms": 60.0
+    },
+    "slider_to_db_mapping": {
+      "formula": "db = slider01 <= 0.0 ? -80.0 : 20.0 * log10(max(slider01 * slider01, 0.0001))",
+      "mute_at_zero": true,
+      "mixer_floor_db": -80.0
+    },
+    "buses": [
+      {
+        "bus_id": "Master",
+        "parent_bus": null,
+        "default_gain_db": 0.0,
+        "effects": ["true_peak_limiter_-1db"],
+        "user_slider": "master_volume"
+      },
+      {
+        "bus_id": "SFX_Impacts",
+        "parent_bus": "Master",
+        "default_gain_db": 0.0,
+        "effects": ["subtle_bus_glue_compressor"],
+        "user_slider": "sfx_volume"
+      },
+      {
+        "bus_id": "SFX_Movement",
+        "parent_bus": "Master",
+        "default_gain_db": -2.0,
+        "effects": ["highpass_65hz"],
+        "user_slider": "sfx_volume"
+      },
+      {
+        "bus_id": "SFX_AmbienceDuck",
+        "parent_bus": "Master",
+        "default_gain_db": 0.0,
+        "effects": ["sidechain_duck_target_from_heavy_impacts"],
+        "user_slider": null
+      },
+      {
+        "bus_id": "SFX_Ambience",
+        "parent_bus": "SFX_AmbienceDuck",
+        "default_gain_db": -6.0,
+        "effects": ["lowpass_14khz"],
+        "user_slider": "sfx_volume"
+      },
+      {
+        "bus_id": "VO_Announcer",
+        "parent_bus": "Master",
+        "default_gain_db": -1.0,
+        "effects": ["broadcast_bandpass_300hz_6khz", "vocal_compressor_4to1"],
+        "user_slider": "vo_volume"
+      },
+      {
+        "bus_id": "MusicDuck",
+        "parent_bus": "Master",
+        "default_gain_db": 0.0,
+        "effects": ["sidechain_duck_target_from_vo"],
+        "user_slider": null
+      },
+      {
+        "bus_id": "Music",
+        "parent_bus": "MusicDuck",
+        "default_gain_db": -4.5,
+        "effects": ["adaptive_stem_mixer"],
+        "user_slider": "music_volume"
+      }
+    ],
+    "sidechain_ducking": [
+      {
+        "rule_id": "vo_ducks_music",
+        "key_source_bus": "VO_Announcer",
+        "target_duck_bus": "MusicDuck",
+        "duck_amount_db": -6.0,
+        "threshold_db": -30.0,
+        "ratio": 6.0,
+        "attack_ms": 40.0,
+        "release_ms": 250.0,
+        "preserves_user_slider": true,
+        "godot_implementation_note": "Use MusicDuck tween bus for exact 40ms attack since AudioEffectCompressor.attack_us caps at 2000us (2ms)"
+      },
+      {
+        "rule_id": "heavy_hit_ducks_ambience",
+        "key_source_bus": "SFX_Impacts",
+        "trigger_condition": "impact_speed_mph >= 80.0 OR event in [mace_clash, barrier_shatter]",
+        "target_duck_bus": "SFX_AmbienceDuck",
+        "duck_amount_db": -8.0,
+        "threshold_db": -18.0,
+        "ratio": 8.0,
+        "attack_ms": 10.0,
+        "hold_ms": 60.0,
+        "release_ms": 220.0,
+        "preserves_user_slider": true
+      }
+    ],
+    "velocity_layer_mixing": {
+      "target_event": "on_mace_impact",
+      "normalization_formula": "v = clamp((speed_mph - 15.0) / (80.0 - 15.0), 0.0, 1.0)",
+      "overdrive_formula": "overdrive_db = clamp((speed_mph - 80.0) / 20.0, 0.0, 1.0) * 1.5",
+      "pitch_jitter_pct": 4.0,
+      "pitch_jitter_multiplier_range": [0.96, 1.04],
+      "avoid_repeat_last_take": true,
+      "layers": [
+        {
+          "cue_id": "sfx_mace_light_tap",
+          "active_speed_mph_min": 0.0,
+          "active_speed_mph_max": 95.0,
+          "gain_linear_formula": "speed_mph < 15.0 ? lerp(0.25, 0.55, speed_mph / 15.0) : lerp(0.95, 0.25, v)",
+          "gain_db_at_10mph": -7.5,
+          "gain_db_at_45mph": -4.2,
+          "gain_db_at_80mph": -12.0,
+          "velocity_pitch_offset_pct_at_max": 2.0
+        },
+        {
+          "cue_id": "sfx_mace_heavy_clang",
+          "active_speed_mph_min": 20.0,
+          "active_speed_mph_max": null,
+          "gain_linear_formula": "smoothstep(0.08, 0.85, v)",
+          "gain_db_at_10mph": -80.0,
+          "gain_db_at_45mph": -6.0,
+          "gain_db_at_80mph": 0.0,
+          "velocity_pitch_offset_pct_at_max": -3.0
+        },
+        {
+          "cue_id": "sfx_sub_bass_drop",
+          "active_speed_mph_min": 55.0,
+          "active_speed_mph_max": null,
+          "gain_linear_formula": "pow(smoothstep(0.60, 1.0, v), 1.4)",
+          "gain_db_at_10mph": -80.0,
+          "gain_db_at_45mph": -80.0,
+          "gain_db_at_80mph": 0.0,
+          "velocity_pitch_offset_pct_at_max": -4.0
+        }
+      ]
+    },
+    "cues": [
+      {
+        "cue_id": "sfx_mace_light_tap",
+        "bus": "SFX_Impacts",
+        "category": "combat_impact",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 4,
+        "base_gain_db": -2.0,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 6,
+        "cooldown_s": 0.05,
+        "priority": 3,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Short metallic wrench tap on hollow steel plate, crisp light clank, one-shot impact"
+      },
+      {
+        "cue_id": "sfx_mace_heavy_clang",
+        "bus": "SFX_Impacts",
+        "category": "combat_impact",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 4,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 4,
+        "cooldown_s": 0.08,
+        "priority": 5,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Massive heavy steel wrecking ball slamming into hollow titanium armor, sharp metallic clang with resonant industrial ring, one-shot impact"
+      },
+      {
+        "cue_id": "sfx_sub_bass_drop",
+        "bus": "SFX_Impacts",
+        "category": "combat_impact",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 2.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.12,
+        "priority": 5,
+        "spatial_mode": "2D_nonspatial",
+        "elevenlabs_prompt": "Deep cinematic sub-bass shockwave impact braam, clean 45Hz low-end punch with tight decay, one-shot impact"
+      },
+      {
+        "cue_id": "sfx_mace_clash",
+        "bus": "SFX_Impacts",
+        "category": "combat_clash",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": 0.5,
+        "pitch_jitter_pct": 3.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.15,
+        "priority": 5,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Two giant titanium maces colliding mid-air, blinding high-energy metallic anvil ring with electric spark burst and sub-bass shockwave, one-shot impact"
+      },
+      {
+        "cue_id": "sfx_grapple_fire_latch",
+        "bus": "SFX_Movement",
+        "category": "traversal",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": -2.5,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 4,
+        "cooldown_s": 0.08,
+        "priority": 4,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "High-tension pneumatic harpoon launch with rapid metallic cable zip and sharp magnetic clamp lock, one-shot"
+      },
+      {
+        "cue_id": "sfx_grapple_reel_loop",
+        "bus": "SFX_Movement",
+        "category": "traversal",
+        "playback_type": "seamless_loop",
+        "format": "48kHz OGG",
+        "sample_pool_size": 1,
+        "base_gain_db": -7.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 4,
+        "cooldown_s": 0.0,
+        "priority": 2,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Electric industrial winch motor winding steel cable under high tension, taut metallic hum, seamless loop"
+      },
+      {
+        "cue_id": "sfx_emp_cable_snap",
+        "bus": "SFX_Impacts",
+        "category": "counterplay",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": -1.0,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 3,
+        "cooldown_s": 0.12,
+        "priority": 4,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Electric arc zap followed by snapping steel cable twang and brief magnetic power-down glitch, one-shot"
+      },
+      {
+        "cue_id": "sfx_magnetic_parry_deflect",
+        "bus": "SFX_Impacts",
+        "category": "counterplay",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 3.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.15,
+        "priority": 5,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Resonant sci-fi magnetic shield deflection chime with crisp metallic ring and repulsor pulse, one-shot"
+      },
+      {
+        "cue_id": "sfx_parry_whiff_cooldown",
+        "bus": "SFX_Movement",
+        "category": "counterplay",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": -5.0,
+        "pitch_jitter_pct": 3.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.3,
+        "priority": 2,
+        "spatial_mode": "2D_nonspatial",
+        "elevenlabs_prompt": "Short magnetic coil discharge fizzle and low mechanical click-down, subtle power drain glitch, one-shot"
+      },
+      {
+        "cue_id": "sfx_jump_jet_thruster_loop",
+        "bus": "SFX_Movement",
+        "category": "traversal",
+        "playback_type": "seamless_loop",
+        "format": "48kHz OGG",
+        "sample_pool_size": 1,
+        "base_gain_db": -6.5,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 4,
+        "cooldown_s": 0.0,
+        "priority": 2,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Compressed plasma thruster hiss with subtle turbine hum, clean sci-fi mech jet engine, seamless loop"
+      },
+      {
+        "cue_id": "sfx_air_brake_dodge",
+        "bus": "SFX_Movement",
+        "category": "counterplay",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": -2.0,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 4,
+        "cooldown_s": 0.1,
+        "priority": 4,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Sharp lateral pressurized air-brake thruster burst, crisp pneumatic whoosh and retro-jet punch, one-shot"
+      },
+      {
+        "cue_id": "sfx_molten_forge_boost_loop",
+        "bus": "SFX_Ambience",
+        "category": "arena_hazard",
+        "playback_type": "seamless_loop",
+        "format": "48kHz OGG",
+        "sample_pool_size": 1,
+        "base_gain_db": -5.5,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.0,
+        "priority": 2,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Roaring industrial molten furnace exhaust vent with superheated air rush and glowing ember crackle, seamless loop"
+      },
+      {
+        "cue_id": "sfx_magnetic_rail_grind_loop",
+        "bus": "SFX_Movement",
+        "category": "traversal",
+        "playback_type": "seamless_loop",
+        "format": "48kHz OGG",
+        "sample_pool_size": 1,
+        "base_gain_db": -4.5,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 4,
+        "cooldown_s": 0.0,
+        "priority": 3,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "High-speed magnetic rail grind, energized steel-on-steel metallic screech with electromagnetic hum, seamless loop"
+      },
+      {
+        "cue_id": "sfx_coolant_waterfall_loop",
+        "bus": "SFX_Ambience",
+        "category": "arena_hazard",
+        "playback_type": "seamless_loop",
+        "format": "48kHz OGG",
+        "sample_pool_size": 1,
+        "base_gain_db": -6.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.0,
+        "priority": 2,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Rapid pressurized steam hiss and rushing liquid coolant splash in an orbital turbine shaft, seamless loop"
+      },
+      {
+        "cue_id": "sfx_coolant_vent_burst",
+        "bus": "SFX_Movement",
+        "category": "thermal",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": -2.5,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 3,
+        "cooldown_s": 0.4,
+        "priority": 3,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Instant hot metal flash-cooling steam quench hiss with crisp relief chime, one-shot"
+      },
+      {
+        "cue_id": "sfx_overheat_stall_alarm",
+        "bus": "SFX_Movement",
+        "category": "thermal",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": -1.5,
+        "pitch_jitter_pct": 2.0,
+        "max_polyphony": 2,
+        "cooldown_s": 1.8,
+        "priority": 4,
+        "spatial_mode": "2D_nonspatial",
+        "elevenlabs_prompt": "Mechanical engine sputter, high-pressure steam vent, and two-tone robotic warning beep, one-shot"
+      },
+      {
+        "cue_id": "sfx_barrier_shatter",
+        "bus": "SFX_Impacts",
+        "category": "arena_destruction",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.2,
+        "priority": 5,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Heavy industrial steel guardrail shattering into flying metal debris with resonant crunch and electric spark snap, one-shot impact"
+      },
+      {
+        "cue_id": "sfx_armor_plate_shear",
+        "bus": "SFX_Impacts",
+        "category": "chassis_damage",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 3,
+        "base_gain_db": -1.5,
+        "pitch_jitter_pct": 4.0,
+        "max_polyphony": 3,
+        "cooldown_s": 0.25,
+        "priority": 4,
+        "spatial_mode": "3D_attenuated",
+        "elevenlabs_prompt": "Bolted steel armor plate ripping off a mech frame with sharp metallic shear snap and clattering debris, one-shot"
+      },
+      {
+        "cue_id": "sfx_offscreen_threat_ping",
+        "bus": "SFX_Movement",
+        "category": "hud_warning",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 1,
+        "base_gain_db": -5.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 0.65,
+        "priority": 4,
+        "spatial_mode": "2D_nonspatial",
+        "elevenlabs_prompt": "Sharp high-tech radar proximity lock chirp, urgent double-pulse metallic sonar ping, one-shot"
+      },
+      {
+        "cue_id": "sfx_ring_out_ko_boom",
+        "bus": "SFX_Impacts",
+        "category": "match_event",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 2.0,
+        "max_polyphony": 2,
+        "cooldown_s": 0.5,
+        "priority": 5,
+        "spatial_mode": "2D_nonspatial",
+        "elevenlabs_prompt": "Distant orbital plasma discharge explosion with stadium horn swell and deep bass drop, one-shot impact"
+      },
+      {
+        "cue_id": "sfx_core_dunk_horn",
+        "bus": "SFX_Impacts",
+        "category": "match_event",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 1,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 2.0,
+        "priority": 5,
+        "spatial_mode": "2D_nonspatial",
+        "elevenlabs_prompt": "Industrial orbital arena goal horn blast combined with electric plasma battery detonation braam, one-shot"
+      },
+      {
+        "cue_id": "vo_instability_critical",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 6.0,
+        "priority": 4,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "INSTABILITY CRITICAL!",
+        "elevenlabs_prompt": "Punchy filtered industrial arena broadcast announcer shouting 'INSTABILITY CRITICAL!' with crisp urgent clarity"
+      },
+      {
+        "cue_id": "vo_eighty_mph",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 5.0,
+        "priority": 4,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "EIGHTY MILES PER HOUR!",
+        "elevenlabs_prompt": "High-energy filtered industrial stadium broadcast announcer exclaiming 'EIGHTY MILES PER HOUR!' for a viral highlight impact"
+      },
+      {
+        "cue_id": "vo_core_dunk",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.5,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 4.0,
+        "priority": 5,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "CORE DUNK!",
+        "elevenlabs_prompt": "Explosive industrial sports announcer roaring 'CORE DUNK!' over slightly filtered arena PA"
+      },
+      {
+        "cue_id": "vo_overheat_stall",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": -0.5,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 7.0,
+        "priority": 3,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "OVERHEAT STALL!",
+        "elevenlabs_prompt": "Crisp filtered industrial PA announcer calling 'OVERHEAT STALL!' with sharp mechanical cadence"
+      },
+      {
+        "cue_id": "vo_knockout_multiplier_x3",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.5,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 5.0,
+        "priority": 5,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "KNOCKOUT MULTIPLIER X3!",
+        "elevenlabs_prompt": "Hyped filtered orbital arena broadcast announcer shouting 'KNOCKOUT MULTIPLIER X3!' with booming stadium energy"
+      },
+      {
+        "cue_id": "vo_kinetic_clash",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 6.0,
+        "priority": 4,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "KINETIC CLASH!",
+        "elevenlabs_prompt": "Punchy filtered industrial broadcast announcer calling 'KINETIC CLASH!' immediately after a mid-air weapon lock"
+      },
+      {
+        "cue_id": "vo_barrier_breach",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 2,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 8.0,
+        "priority": 3,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "BARRIER BREACHED!",
+        "elevenlabs_prompt": "Filtered orbital scrapyard PA announcer calling 'BARRIER BREACHED!' with urgent metallic clarity"
+      },
+      {
+        "cue_id": "vo_gauntlet_go",
+        "bus": "VO_Announcer",
+        "category": "announcer_vo",
+        "playback_type": "one_shot",
+        "format": "48kHz WAV",
+        "sample_pool_size": 1,
+        "base_gain_db": 0.0,
+        "pitch_jitter_pct": 0.0,
+        "max_polyphony": 1,
+        "cooldown_s": 3.0,
+        "priority": 5,
+        "spatial_mode": "2D_nonspatial",
+        "vo_line": "THRUSTERS HOT — GO!",
+        "elevenlabs_prompt": "Energetic filtered industrial announcer countdown launch 'THRUSTERS HOT — GO!' for a 60-second time trial"
+      }
+    ],
+    "announcer_global_rules": {
+      "max_active_vo_voices": 1,
+      "global_min_gap_s": 2.2,
+      "higher_priority_interrupts_queue_only": true,
+      "never_cut_mid_word": true,
+      "drop_stale_queued_vo_after_s": 1.2
+    }
+  }
+}

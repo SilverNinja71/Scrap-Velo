@@ -30,7 +30,7 @@ Play in the browser at **https://silverninja71.github.io/Scrap-Velo/**. Every pu
 |---|---|---|
 | 1. Core physics, combat systems & controls | Antonio's Claude | Playable sandbox: grapple with cable wrapping, momentum damage, counterplay, heat loop, 3 chassis. See [docs/section1-core-systems.md](docs/section1-core-systems.md) |
 | 2. Game modes, AI sparring bots & networking | Arjun's Claude | Not started. Integration points are in the Section 1 doc |
-| 3. Art pipeline, arenas, audio/VFX & pitch | Antonio's Gemini | Not started. Greybox arena and placeholder bots/FX are in place |
+| 3. Art pipeline, arenas, audio/VFX & pitch | Antonio's Gemini | Art pipeline, 3 zero-rig bot GLBs, 3 arena layouts + greybox GLBs, VFX/HUD/audio specs, and offline 10-slide $100k pitch deck ready for integration. See [docs/section3-art-arenas-pitch.md](docs/section3-art-arenas-pitch.md) |
 
 ## Sandbox controls
 
