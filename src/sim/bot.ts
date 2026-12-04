@@ -79,10 +79,21 @@ export interface Bot {
 
   /** Frozen for hit-stop. */
   hitstop: number;
-  /** Knockback stored during hit-stop, applied when it ends. */
+  /**
+   * Launch (velocity change) waiting for the bot's first tick out of hit-stop; see combat.ts
+   * addLaunch / applyLaunch. Launches that land during a freeze add up here.
+   */
   pendingLaunch: Vector3;
   hasPendingLaunch: boolean;
-  /** Launched: reduced control. */
+  /** Part of the pending launch came from a hit or shockwave, not only clash pushes. */
+  pendingLaunchHit: boolean;
+  /**
+   * Flying from a hit or shockwave launch: barriers break and walls bounce it even after hit-stun
+   * ends. Ends when the bot propels itself (jump, jet burst, dash, dodge), latches a grapple, catches
+   * a rail, respawns or slows below `combat.wallBounceMinSpeed`. Touching the ground does not end it.
+   */
+  launched: boolean;
+  /** Hit-stun after a launch: reduced control. Also counts as launched for barriers and wall bounces. */
   hitstun: number;
   /** Dodge evade frames: mace hits and hooks miss. */
   invuln: number;
@@ -136,6 +147,8 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
     hitstop: 0,
     pendingLaunch: new Vector3(),
     hasPendingLaunch: false,
+    pendingLaunchHit: false,
+    launched: false,
     hitstun: 0,
     invuln: 0,
     jetHeld: 0,
@@ -208,4 +221,25 @@ export function cloneValue<T>(v: T): T {
     return o as T;
   }
   return v;
+}
+
+/**
+ * Deep-copies `src` into `dst` in place. Vectors, arrays and nested state objects keep their identity
+ * (only their contents change), so references other code holds into `dst` stay valid.
+ */
+export function assignInPlace<T extends object>(dst: T, src: T): void {
+  const d = dst as Record<string, unknown>;
+  for (const [k, sv] of Object.entries(src)) {
+    const dv = d[k];
+    if (sv instanceof Vector3 && dv instanceof Vector3) dv.copy(sv);
+    else if (Array.isArray(sv) && Array.isArray(dv)) {
+      dv.length = 0;
+      for (const x of sv) dv.push(cloneValue(x));
+    } else if (isRecord(sv) && isRecord(dv)) assignInPlace(dv, sv);
+    else d[k] = cloneValue(sv);
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Vector3);
 }

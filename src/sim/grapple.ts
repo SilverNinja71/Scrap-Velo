@@ -200,6 +200,7 @@ export function latch(w: World, bot: Bot): void {
   const g = w.tuning.grapple;
   const gs = bot.grapple;
   gs.phase = 'latched';
+  bot.launched = false; // Swinging on a cable is control taken back: it ends a launch.
   anchorOf(w, bot, anchorPos, anchorVel);
   n.subVectors(bot.pos, anchorPos);
   const dist = n.length();

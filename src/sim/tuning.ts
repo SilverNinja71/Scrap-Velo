@@ -63,6 +63,11 @@ export interface Tuning {
     /** How strongly current Instability % amplifies knockback. */
     knockbackGrowth: number;
     minimalKnockbackMax: number;
+    /**
+     * A hit or shockwave push faster than this (m/s) knocks the target off its grapple and rail and
+     * cancels its swing on contact. Lighter ones still move it once the launch lands.
+     */
+    knockOffSpeed: number;
     launchLift: number;
     spikeThresholdY: number;
     hitstopAt80Mph: number;
@@ -179,6 +184,7 @@ export function defaultTuning(): Tuning {
       knockbackPerMph: 0.22,
       knockbackGrowth: 1.1,
       minimalKnockbackMax: 3.5,
+      knockOffSpeed: 15,
       launchLift: 0.35,
       spikeThresholdY: -0.6,
       hitstopAt80Mph: 0.06,

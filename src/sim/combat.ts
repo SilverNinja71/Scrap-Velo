@@ -20,7 +20,11 @@ import type { World } from './world';
  *   knockback = (base + perMph · mph) · (1 + instability/100 · growth)
  *               · attacker mace mult · target knockbackTaken
  *   hit-stop  = 60 ms · mph / 80, clamped, · attacker hit-stop mult
- *   ≥ 80 mph  → radial shockwave
+ *   ≥ 80 mph  → radial shockwave: push = shockwaveKnockback · falloff · knockbackTaken
+ *               · (1 + instability/100 · growth), Instability counted after its own gain
+ *
+ * Knockback is a launch: a velocity change queued with addLaunch and landed by applyLaunch on the
+ * target's first tick out of hit-stop.
  */
 
 export interface HitOutcome {
@@ -104,6 +108,65 @@ function knockOff(w: World, bot: Bot): void {
   }
 }
 
+/** Where a launch came from. Hits and shockwaves carry kill credit and mark the bot `launched`; clash pushes do neither. */
+export type LaunchKind = 'hit' | 'shockwave' | 'clash';
+
+/**
+ * Queues a launch on `target`; applyLaunch lands it on the target's first tick out of hit-stop (the
+ * next tick if it is not frozen). Every hit, shockwave and clash push goes through here, so launches
+ * that arrive while one is waiting (a tap during another hit's freeze, a shockwave on a frozen
+ * bystander, two clashes at once) add up instead of overwriting each other, clamped to HARD_SPEED_CAP.
+ * Kill credit moves to `by` unless the credited launch already waiting is stronger, so a tap cannot
+ * steal a ring-out from the hit that caused it.
+ */
+export function addLaunch(w: World, target: Bot, launch: Vector3, by: number, kind: LaunchKind): void {
+  const credited = kind !== 'clash';
+  const creditedWaiting = target.hasPendingLaunch && target.pendingLaunchHit;
+  const takesCredit = credited && (!creditedWaiting || launch.length() >= target.pendingLaunch.length());
+  if (target.hasPendingLaunch) target.pendingLaunch.add(launch);
+  else {
+    target.pendingLaunch.copy(launch);
+    target.hasPendingLaunch = true;
+    target.pendingLaunchHit = false;
+  }
+  const len = target.pendingLaunch.length();
+  if (len > HARD_SPEED_CAP) target.pendingLaunch.multiplyScalar(HARD_SPEED_CAP / len);
+  if (credited) target.pendingLaunchHit = true;
+  if (takesCredit) {
+    target.lastHitBy = by;
+    target.lastHitTick = w.tick;
+  }
+}
+
+const launchDir = new Vector3();
+
+/**
+ * Lands a bot's pending launch. A launch changes velocity rather than replacing it: only the part of
+ * the bot's own motion that opposes the launch is cancelled, then the launch is added. A target at
+ * rest leaves at exactly the launch; a fast one keeps its speed plus the nudge, so a standing tap
+ * cannot stop a slingshotting bot dead. integrate() still applies HARD_SPEED_CAP this tick.
+ */
+export function applyLaunch(w: World, bot: Bot): void {
+  if (!bot.hasPendingLaunch) return;
+  // The rail would overwrite the launch on its next update; vel still holds the rail velocity.
+  if (bot.rail.id >= 0) detachRail(w, bot);
+  const launch = bot.pendingLaunch;
+  const len = launch.length();
+  if (len > 1e-9) {
+    launchDir.copy(launch).multiplyScalar(1 / len);
+    const along = bot.vel.dot(launchDir);
+    if (along < 0) bot.vel.addScaledVector(launchDir, -along);
+    bot.vel.add(launch);
+  }
+  if (bot.pendingLaunchHit) bot.launched = true;
+  launch.set(0, 0, 0);
+  bot.hasPendingLaunch = false;
+  bot.pendingLaunchHit = false;
+  bot.grounded = false;
+}
+
+const launchVec = new Vector3();
+
 export function resolveHit(w: World, attacker: Bot, target: Bot, point: Vector3): void {
   const t = w.tuning;
   const relSpeed = relV.subVectors(attacker.vel, target.vel).length();
@@ -114,12 +177,9 @@ export function resolveHit(w: World, attacker: Bot, target: Bot, point: Vector3)
   target.instability += out.instabilityGain;
   attacker.hitstop = Math.max(attacker.hitstop, out.hitstop);
   target.hitstop = Math.max(target.hitstop, out.hitstop);
-  target.pendingLaunch.copy(dir).multiplyScalar(out.knockback);
-  target.hasPendingLaunch = true;
+  addLaunch(w, target, launchVec.copy(dir).multiplyScalar(out.knockback), attacker.id, 'hit');
   target.hitstun = Math.max(target.hitstun, out.hitstun);
-  target.lastHitBy = attacker.id;
-  target.lastHitTick = w.tick;
-  if (out.knockback > 15) knockOff(w, target);
+  if (out.knockback > t.combat.knockOffSpeed) knockOff(w, target);
   else if (target.mace.phase === 'swing') {
     target.mace.phase = 'recovery';
     target.mace.timer = t.combat.swingRecovery;
@@ -157,10 +217,14 @@ function shockwave(w: World, attacker: Bot, target: Bot, point: Vector3): void {
     else a.set(0, 1, 0);
     a.y += 0.3;
     a.normalize();
-    o.vel.addScaledVector(a, c.shockwaveKnockback * f * profileOf(o).knockbackTaken);
-    o.instability += c.shockwaveInstability * f;
-    o.lastHitBy = attacker.id;
-    o.lastHitTick = w.tick;
+    // Instability amplifies the push the same way it amplifies a direct hit (counted after this gain).
+    const gain = c.shockwaveInstability * f;
+    const growth = 1 + ((o.instability + gain) / 100) * c.knockbackGrowth;
+    const kb = Math.min(c.shockwaveKnockback * f * profileOf(o).knockbackTaken * growth, HARD_SPEED_CAP);
+    o.instability += gain;
+    addLaunch(w, o, a.multiplyScalar(kb), attacker.id, 'shockwave');
+    o.hitstun = Math.max(o.hitstun, Math.min(c.hitstunMax, kb * c.hitstunPerMps));
+    if (kb > c.knockOffSpeed) knockOff(w, o);
     affected.push(o.id);
   }
   w.emit({ type: 'shockwave', source: attacker.id, point: point.clone(), radius: c.shockwaveRadius, affected });
@@ -215,6 +279,7 @@ export function updateParry(w: World, bot: Bot, held: boolean, dt: number): void
 }
 
 const mid = new Vector3();
+const clashVec = new Vector3();
 
 /** Mace-to-Mace Clash: two live swings meet → both freeze 80 ms and bounce apart. */
 function checkClashes(w: World): void {
@@ -242,11 +307,9 @@ function checkClashes(w: World): void {
         bot.mace.phase = 'recovery';
         bot.mace.timer = c.swingRecovery;
         bot.hitstop = Math.max(bot.hitstop, c.clashHitstop);
-        bot.pendingLaunch
-          .copy(dir)
-          .multiplyScalar((sign * c.clashPush) / Math.sqrt(profileOf(bot).mass))
-          .add(toT.set(0, 4, 0));
-        bot.hasPendingLaunch = true;
+        clashVec.copy(dir).multiplyScalar((sign * c.clashPush) / Math.sqrt(profileOf(bot).mass));
+        clashVec.y += 4;
+        addLaunch(w, bot, clashVec, NO_BOT, 'clash');
       }
       w.emit({ type: 'clash', a: A.id, b: B.id, point: mid.clone(), hitstop: c.clashHitstop });
     }
