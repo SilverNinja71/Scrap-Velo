@@ -201,7 +201,8 @@ export interface Bot {
    * Hit-stop input buffer, one bit per tap button (jet, dash, mace, defense, dodge; see world.ts
    * controlBot). `frozenHeld` is what the last control tick held; `frozenPresses` collects presses made
    * while frozen, which fire on the first tick out of the freeze even if already released. The grapple
-   * is a hold, so it is never buffered.
+   * is a hold, so a trigger tap is never buffered; only letting go of an RT held since before the freeze
+   * is recorded (bit 64), so a let-go-and-re-grab inside the freeze still releases and fires again.
    */
   frozenHeld: number;
   frozenPresses: number;

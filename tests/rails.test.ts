@@ -68,6 +68,42 @@ describe('rail dodge (rail-dodge-discarded)', () => {
   });
 });
 
+describe('rail jump and dodge on the same tick', () => {
+  const jumpDodge = (heat: number) => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    mountRail(w);
+    bot.heat = heat;
+    const vel0 = bot.vel.clone();
+    const events = run(w, 1, (_t, i) => {
+      i[0].jet = true;
+      i[0].dodge = true;
+      i[0].move.set(0, 0, 1);
+    });
+    return { w, bot, events, vel0 };
+  };
+
+  it('is a free jump-off plus the dodge, with no jet burst, even at high heat', () => {
+    const { w, bot, events } = jumpDodge(87);
+    expect(ofType(events, 'jet')).toHaveLength(0);
+    expect(ofType(events, 'dodge')).toHaveLength(1);
+    expect(bot.invuln).toBeGreaterThan(0);
+    expect(bot.rail.id).toBe(-1);
+    expect(bot.overheat).toBeGreaterThan(0); // 87 + the dodge's 25 %: the dodge itself overheats, after firing
+    expect(w.bots[0].dodgeCooldown).toBeGreaterThan(0);
+  });
+
+  it('costs the dodge heat only; the jump-off lifts the bot and the dodge brake scales it', () => {
+    const { w, bot, vel0 } = jumpDodge(40);
+    const t = w.tuning;
+    expect(bot.heat).toBeCloseTo(40 + t.defense.dodgeHeat + t.heat.railHeatPerSec / TICK_RATE, 0);
+    expect(bot.overheat).toBe(0);
+    // The jump-off (+railJumpOff up) happens before the dodge brake, as off a rail with no dodge.
+    expect(bot.vel.y).toBeGreaterThan(t.heat.railJumpOff * t.defense.dodgeBrake * 0.8);
+    expect(bot.vel.x).toBeLessThan(vel0.x);
+  });
+});
+
 describe('overheat vs rails (overheated-rail-reattach)', () => {
   it('a bot that overheats while grinding drops through its stall instead of being re-caught', () => {
     for (const arch of ARCHETYPE_IDS) {

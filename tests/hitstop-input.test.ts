@@ -15,16 +15,31 @@ function noGravityOrDrag(t: Tuning) {
  * One bot, frozen for `freeze` seconds once tick `freezeAt` starts, driven by `input(tick, intent)` for `n`
  * ticks. Reports the ticks of its events and `resume`, its first tick back in control after the freeze.
  */
-function frozenBot(freeze: number, n: number, input: (tick: number, i: BotIntent) => void, freezeAt = 0) {
+function frozenBot(
+  freeze: number,
+  n: number,
+  input: (tick: number, i: BotIntent) => void,
+  freezeAt = 0,
+  setup?: (w: World) => void,
+  after?: (w: World) => void,
+) {
   const w = makeWorld(['strider'], noGravityOrDrag);
   placeBot(w, 0, [0, 20, 0], [0, 0, -20]);
   const bot = w.bots[0];
-  const at = (type: 'dodge' | 'jet' | 'grappleFire' | 'maceSwing') => {
+  setup?.(w);
+  const at = (type: 'dodge' | 'jet' | 'grappleFire' | 'grappleRelease' | 'maceSwing' | 'parryWhiff') => {
     const ticks: number[] = [];
     w.onType(type, () => ticks.push(w.tick));
     return ticks;
   };
-  const ev = { dodge: at('dodge'), jet: at('jet'), grapple: at('grappleFire'), swing: at('maceSwing') };
+  const ev = {
+    dodge: at('dodge'),
+    jet: at('jet'),
+    grapple: at('grappleFire'),
+    release: at('grappleRelease'),
+    swing: at('maceSwing'),
+    whiff: at('parryWhiff'),
+  };
   const intents = [neutralIntent()];
   let resume = -1;
   for (let t = 0; t < n; t++) {
@@ -34,6 +49,7 @@ function frozenBot(freeze: number, n: number, input: (tick: number, i: BotIntent
     input(t, it);
     const frozen = bot.hitstop > 0;
     w.step(intents);
+    after?.(w);
     if (frozen && bot.hitstop === 0 && resume < 0) resume = w.tick;
   }
   return { w, bot, resume, ...ev };
@@ -74,6 +90,91 @@ describe('presses made during hit-stop are buffered', () => {
     const r = frozenBot(0.1, 40, (t, i) => (i.jet = t < 4 || t >= 6), 2);
     expect(r.resume).toBeGreaterThan(7);
     expect(r.jet).toEqual([1, r.resume]);
+  });
+
+  it('a re-press landing exactly on the first free tick fires (held before, let go during the freeze)', () => {
+    // Held from tick 0 (a burst on tick 1), let go inside the freeze, pressed again from the loop index R on.
+    const plain = frozenBot(0.1, 40, (t, i) => (i.jet = t < 4), 2);
+    const firstFree = plain.resume - 1; // loop index of the resume tick
+    for (const r of [firstFree - 1, firstFree, firstFree + 1]) {
+      const run = frozenBot(0.1, 40, (t, i) => (i.jet = t < 4 || t >= r), 2);
+      expect(run.resume).toBe(plain.resume);
+      expect(run.jet, `re-press at ${r}`).toEqual([1, Math.max(run.resume, r + 1)]);
+    }
+  });
+
+  it('an LB tap inside the freeze opens a live one-tick parry window instead of whiffing unseen', () => {
+    const open: number[] = [];
+    const r = frozenBot(
+      0.1,
+      30,
+      (t, i) => (i.defense = t >= 3 && t < 6),
+      0,
+      undefined,
+      (w) => w.bots[0].parryTimer > 0 && open.push(w.tick),
+    );
+    expect(r.resume).toBeGreaterThan(7);
+    // Open through the resume tick's contact pass; nothing was deflected, so it whiffs on the next tick.
+    expect(open).toEqual([r.resume]);
+    expect(r.whiff).toEqual([r.resume + 1]);
+  });
+
+  it('a strike landing on the resume tick is deflected by an LB tap made during the freeze', () => {
+    // Bot 1 is frozen and taps LB inside the freeze; bot 0 swings at it. Some press tick puts the strike on
+    // bot 1's first free tick: the buffered window must be live then.
+    let parried = 0;
+    for (let p = 0; p < 24; p++) {
+      const w = makeWorld(['strider', 'strider'], noGravityOrDrag);
+      placeBot(w, 0, [0, 20, 0]);
+      placeBot(w, 1, [0, 20, -2.8]);
+      w.bots[1].hitstop = 0.1;
+      const events = run(w, 40, (t, i) => {
+        i[0].aim.set(0, 0, -1);
+        i[0].mace = t === p;
+        i[1].defense = t >= 2 && t < 5;
+      });
+      if (ofType(events, 'parry').length) parried++;
+    }
+    expect(parried).toBeGreaterThan(0);
+  });
+
+  it('let go and re-grab inside the freeze, with RT held before it: the old cable is released and RT fires again', () => {
+    // Latched onto the anchor overhead with RT held, frozen at tick 40, RT up on 42..43 and down again after.
+    const aimUp = (i: BotIntent) => i.aim.set(0, 1, 0);
+    const regrab = frozenBot(0.08, 120, (t, i) => {
+      aimUp(i);
+      i.grapple = t < 42 || t >= 44;
+    }, 40);
+    expect(regrab.grapple[0]).toBeLessThan(10);
+    expect(regrab.release).toHaveLength(1);
+    expect(regrab.release[0]).toBe(regrab.resume);
+    expect(regrab.grapple).toHaveLength(2);
+    expect(regrab.grapple[1]).toBeGreaterThan(regrab.resume);
+    // Control: RT held straight through the freeze keeps the cable.
+    const held = frozenBot(0.08, 120, (_t, i) => {
+      aimUp(i);
+      i.grapple = true;
+    }, 40);
+    expect(held.release).toEqual([]);
+    expect(held.grapple).toHaveLength(1);
+  });
+
+  it('with the cable already gone (a knock-off or a miss), a let-go-and-re-grab inside the freeze fires', () => {
+    // RT held from tick 0 at empty space: the hook misses, phase none, RT still held. Then a freeze.
+    const aimOut = (i: BotIntent) => i.aim.set(1, 0, 0);
+    const regrab = frozenBot(0.08, 150, (t, i) => {
+      aimOut(i);
+      i.grapple = t < 62 || t >= 64;
+    }, 60);
+    expect(regrab.grapple[0]).toBe(1);
+    expect(regrab.grapple).toHaveLength(2);
+    expect(regrab.grapple[1]).toBeGreaterThanOrEqual(regrab.resume);
+    // Control: held straight through, no second shot (one shot per press).
+    const held = frozenBot(0.08, 150, (_t, i) => {
+      aimOut(i);
+      i.grapple = true;
+    }, 60);
+    expect(held.grapple).toEqual([1]);
   });
 
   it('the grapple is a hold: a trigger tap inside the freeze is dropped, a trigger still held fires', () => {

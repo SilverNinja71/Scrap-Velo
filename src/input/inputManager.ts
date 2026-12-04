@@ -101,10 +101,17 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat) return;
     // Browser and OS shortcuts (Ctrl+R, Ctrl+1, Cmd+W, Alt+F ...) are not game input: leave them to the
     // browser. Shift is not checked because it is the dodge key.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.repeat) {
+      // A key first pressed under a modifier only reaches us as auto-repeats once the modifier is let go:
+      // take it as held now. Keys already held, and UI keys (which never repeat), are ignored.
+      if (this.down.has(e.code) || this.uiHandlers.has(e.code)) return;
+      if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+      this.press(e.code);
+      return;
+    }
     const ui = this.uiHandlers.get(e.code);
     if (ui) {
       ui();
@@ -116,6 +123,12 @@ export class InputManager {
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
+    // macOS sends no keyup for a key let go while Cmd is held, so releasing Cmd lets go of every held key
+    // (a key still physically down has to be pressed again, as after losing focus).
+    if (e.code === 'MetaLeft' || e.code === 'MetaRight') {
+      this.releaseAll();
+      return;
+    }
     this.down.delete(e.code);
   };
 
