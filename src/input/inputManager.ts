@@ -1,0 +1,212 @@
+import { GAMEPAD_ACTIONS, GAMEPAD_REEL_IN, KEYBOARD, PAD, type Action } from './bindings';
+
+/** One frame of raw player input, device-agnostic. */
+export interface PlayerInput {
+  /** Stick space: x right, y forward. Length 0..1. */
+  moveX: number;
+  moveY: number;
+  /** Camera look deltas in radians for this frame. */
+  lookYaw: number;
+  lookPitch: number;
+  jet: boolean;
+  dash: boolean;
+  grapple: boolean;
+  /** +1 reel in .. -1 pay out (analog on gamepad). */
+  reel: number;
+  mace: boolean;
+  defense: boolean;
+  dodge: boolean;
+  /** Edge: toggle soft target lock this frame. */
+  lockPressed: boolean;
+  device: 'kbm' | 'pad';
+}
+
+const BUTTON_ACTIONS: Action[] = ['jet', 'dash', 'grapple', 'mace', 'defense', 'dodge'];
+
+export interface InputSettings {
+  mouseSensitivity: number;
+  stickSensitivity: number;
+  invertY: boolean;
+  deadzone: number;
+}
+
+/**
+ * Collects keyboard, mouse and gamepad state. Taps shorter than a frame are
+ * latched so they still reach the simulation as one held tick.
+ */
+export class InputManager {
+  settings: InputSettings = { mouseSensitivity: 0.0022, stickSensitivity: 3.2, invertY: false, deadzone: 0.18 };
+  private down = new Set<string>();
+  private latched = new Set<string>();
+  private mouseDX = 0;
+  private mouseDY = 0;
+  private wheel = 0;
+  private wheelTimer = 0;
+  private lastPadButtons: boolean[] = [];
+  private device: 'kbm' | 'pad' = 'kbm';
+  /** Keys the game shell listens to (help, debug, reset...). */
+  private uiHandlers = new Map<string, () => void>();
+
+  constructor(private readonly element: HTMLElement) {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    element.addEventListener('mousedown', this.onMouseDown);
+    window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('mousemove', this.onMouseMove);
+    element.addEventListener('wheel', this.onWheel, { passive: false });
+    element.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('blur', () => this.down.clear());
+  }
+
+  onUiKey(code: string, fn: () => void): void {
+    this.uiHandlers.set(code, fn);
+  }
+
+  get pointerLocked(): boolean {
+    return document.pointerLockElement === this.element;
+  }
+
+  requestPointerLock(): void {
+    if (!this.pointerLocked) this.element.requestPointerLock?.();
+  }
+
+  private press(code: string): void {
+    if (!this.down.has(code)) this.latched.add(code);
+    this.down.add(code);
+    this.device = 'kbm';
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat) return;
+    const ui = this.uiHandlers.get(e.code);
+    if (ui) {
+      ui();
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+    this.press(e.code);
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.down.delete(e.code);
+  };
+
+  private onMouseDown = (e: MouseEvent) => {
+    if (!this.pointerLocked) {
+      this.requestPointerLock();
+      return;
+    }
+    e.preventDefault();
+    this.press(`Mouse${e.button}`);
+  };
+
+  private onMouseUp = (e: MouseEvent) => {
+    this.down.delete(`Mouse${e.button}`);
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    if (!this.pointerLocked) return;
+    // Chrome can report a bogus jump (cursor warping to the corner) right after
+    // pointer lock or a click. No real flick moves this far in one event.
+    if (Math.abs(e.movementX) > 300 || Math.abs(e.movementY) > 300) return;
+    this.mouseDX += e.movementX;
+    this.mouseDY += e.movementY;
+    this.device = 'kbm';
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    this.wheel = -Math.sign(e.deltaY);
+    this.wheelTimer = 0.12;
+  };
+
+  private held(codes: string[]): boolean {
+    return codes.some((c) => this.down.has(c) || this.latched.has(c));
+  }
+
+  private readPad(): Gamepad | null {
+    const pads = navigator.getGamepads?.() ?? [];
+    for (const p of pads) if (p && p.connected && p.mapping === 'standard') return p;
+    for (const p of pads) if (p && p.connected) return p;
+    return null;
+  }
+
+  private dead(v: number): number {
+    const dz = this.settings.deadzone;
+    const a = Math.abs(v);
+    return a < dz ? 0 : (Math.sign(v) * (a - dz)) / (1 - dz);
+  }
+
+  /** Reads and clears this frame's input. */
+  sample(dt: number): PlayerInput {
+    const s = this.settings;
+    const k = KEYBOARD;
+    let mx = (this.held(k.right) ? 1 : 0) - (this.held(k.left) ? 1 : 0);
+    let my = (this.held(k.forward) ? 1 : 0) - (this.held(k.back) ? 1 : 0);
+    const len = Math.hypot(mx, my);
+    if (len > 1) {
+      mx /= len;
+      my /= len;
+    }
+    const out: PlayerInput = {
+      moveX: mx,
+      moveY: my,
+      lookYaw: -this.mouseDX * s.mouseSensitivity,
+      lookPitch: -this.mouseDY * s.mouseSensitivity * (s.invertY ? -1 : 1),
+      jet: this.held(k.actions.jet),
+      dash: this.held(k.actions.dash),
+      grapple: this.held(k.actions.grapple),
+      reel: (this.held(k.actions.reelIn) ? 1 : 0) - (this.held(k.actions.reelOut) ? 1 : 0),
+      mace: this.held(k.actions.mace),
+      defense: this.held(k.actions.defense),
+      dodge: this.held(k.actions.dodge),
+      lockPressed: k.actions.lock.some((c) => this.latched.has(c)),
+      device: this.device,
+    };
+    if (this.wheelTimer > 0) {
+      this.wheelTimer -= dt;
+      if (out.reel === 0) out.reel = this.wheel;
+    }
+
+    const pad = this.readPad();
+    if (pad) {
+      const ax = (i: number) => this.dead(pad.axes[i] ?? 0);
+      const btn = (i: number) => !!pad.buttons[i]?.pressed;
+      const lx = ax(0);
+      const ly = -ax(1);
+      const rx = ax(2);
+      const ry = ax(3);
+      const anyPad = lx || ly || rx || ry || pad.buttons.some((b) => b.pressed);
+      if (anyPad) this.device = 'pad';
+      if (lx || ly) {
+        out.moveX = lx;
+        out.moveY = ly;
+        const l = Math.hypot(lx, ly);
+        if (l > 1) {
+          out.moveX /= l;
+          out.moveY /= l;
+        }
+      }
+      // Cubic response curve: fine aim near centre, fast turns at full tilt.
+      const curve = (v: number) => v * v * v * 0.6 + v * 0.4;
+      out.lookYaw += -curve(rx) * s.stickSensitivity * dt;
+      out.lookPitch += -curve(ry) * s.stickSensitivity * 0.7 * dt * (s.invertY ? -1 : 1);
+      for (const a of BUTTON_ACTIONS) {
+        if (btn(GAMEPAD_ACTIONS[a as keyof typeof GAMEPAD_ACTIONS])) out[a as 'jet'] = true;
+      }
+      const lt = pad.buttons[GAMEPAD_REEL_IN]?.value ?? 0;
+      if (lt > 0.1) out.reel = Math.max(out.reel, lt);
+      if (btn(PAD.DPAD_DOWN)) out.reel = -1;
+      const r3 = btn(GAMEPAD_ACTIONS.lock);
+      if (r3 && !this.lastPadButtons[GAMEPAD_ACTIONS.lock]) out.lockPressed = true;
+      this.lastPadButtons = pad.buttons.map((b) => b.pressed);
+    }
+    out.device = this.device;
+
+    this.mouseDX = 0;
+    this.mouseDY = 0;
+    this.latched.clear();
+    return out;
+  }
+}
