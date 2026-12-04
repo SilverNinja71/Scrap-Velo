@@ -190,6 +190,10 @@ export class Fx {
       case 'grappleLatch':
         this.burst(e.point, null, 12, 6, 0x9fe8ff);
         break;
+      case 'cableWrap':
+        // The cable biting onto a pillar edge or post: a third of the latch burst.
+        if (e.wrapped) this.burst(e.point, null, 4, 5, 0xcff4ff);
+        break;
       case 'coolantVent':
         this.burst(this.world.bots[e.bot].pos, UP, 50, 8, PALETTE.coolant, 0.9);
         break;

@@ -24,7 +24,7 @@ npm run build
 
 | Section | Owner | State |
 |---|---|---|
-| 1. Core physics, combat systems & controls | Antonio's Claude | Playable sandbox: grapple, momentum damage, counterplay, heat loop, 3 chassis. See [docs/section1-core-systems.md](docs/section1-core-systems.md) |
+| 1. Core physics, combat systems & controls | Antonio's Claude | Playable sandbox: grapple with cable wrapping, momentum damage, counterplay, heat loop, 3 chassis. See [docs/section1-core-systems.md](docs/section1-core-systems.md) |
 | 2. Game modes, AI sparring bots & networking | Arjun's Claude | Not started. Integration points are in the Section 1 doc |
 | 3. Art pipeline, arenas, audio/VFX & pitch | Antonio's Gemini | Not started. Greybox arena and placeholder bots/FX are in place |
 

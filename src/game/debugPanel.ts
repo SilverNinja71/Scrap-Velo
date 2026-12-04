@@ -99,6 +99,11 @@ export async function openDebugPanel(t: DebugTargets) {
   g.add(tuning.grapple, 'slingshotWindow', 0, 2, 0.05);
   g.add(tuning.grapple, 'slingshotMinTaut', 0, 1, 0.01).name('slingshot min taut (s)');
   g.add(tuning.grapple, 'compliance', 0, 0.001, 0.00001);
+  g.add(tuning.grapple, 'wrap').name('cable wrapping');
+  g.add(tuning.grapple, 'wrapAutoFling').name('wrap auto-fling');
+  g.add(tuning.grapple, 'wrapKeepOrbitSpeed').name('wrap keep orbit speed');
+  g.add(tuning.grapple, 'wrapMinFree', 1.5, 6, 0.1).name('wrap min free (m)');
+  g.add(tuning.grapple, 'wrapFlingMargin', 0, 1.5, 0.05).name('wrap fling margin (m)');
 
   const c = gui.addFolder('Momentum damage');
   c.add(tuning.combat, 'instabilityScale', 0.1, 3, 0.05);

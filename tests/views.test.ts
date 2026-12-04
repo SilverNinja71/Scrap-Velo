@@ -1,10 +1,12 @@
-import { BufferGeometry, Material, Mesh, Scene, type Object3D } from 'three';
+import { BufferGeometry, Material, Mesh, Scene, Vector3, type Object3D } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BotView } from '../src/render/botView';
 import { BotViews } from '../src/render/botViews';
 import { DT, mph } from '../src/sim/constants';
 import type { SimEvent } from '../src/sim/events';
+import { cablePolyline } from '../src/sim/cableWrap';
 import { makeWorld, placeBot, run } from './helpers';
+import { woundWorld } from './wrapScene';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -76,6 +78,96 @@ describe('bot views (botview-dispose-leak)', () => {
     views.update(0, 1 / 60);
     expect(views.get(1)!.archetypeId).toBe('valkyrie');
     expect(views.get(0)!.archetypeId).toBe('strider');
+  });
+});
+
+/** The visible cable segments of a view, each as its two end points (from the mesh transform). */
+function cableSegments(view: BotView): [Vector3, Vector3][] {
+  const group = (view as unknown as { cable: Object3D }).cable;
+  const out: [Vector3, Vector3][] = [];
+  if (!group.visible) return out;
+  for (const m of group.children) {
+    if (!m.visible) continue;
+    const half = new Vector3(0, 0.5 * m.scale.y, 0).applyQuaternion(m.quaternion);
+    out.push([m.position.clone().sub(half), m.position.clone().add(half)]);
+  }
+  return out;
+}
+
+describe('wrapped cables (cable-polyline)', () => {
+  it('a wound cable is drawn as a chain over its pivots that never cuts through the geometry', () => {
+    const w = woundWorld();
+    const scene = new Scene();
+    const views = new BotViews(w, scene);
+    views.sync();
+    views.update(1, 1 / 60);
+    const pts = Array.from({ length: 64 }, () => new Vector3());
+    for (const bot of w.bots) {
+      const view = views.get(bot.id)!;
+      const segs = cableSegments(view);
+      expect(bot.grapple.pivots.length).toBeGreaterThan(0);
+      const n = cablePolyline(w.arena, bot, new Vector3(), new Vector3(), pts, 64);
+      expect(segs).toHaveLength(n - 1); // one mesh per stretch, the rest of the pool hidden
+      expect(segs.length).toBeGreaterThan(bot.grapple.pivots[0].kind === 1 ? 3 : 1);
+      for (let j = 0; j < segs.length; j++) {
+        const [a, b] = segs[j];
+        if (j > 0) expect(a.distanceTo(segs[j - 1][1])).toBeLessThan(1e-6); // a connected chain
+        const len = a.distanceTo(b);
+        const dir = b.clone().sub(a).normalize();
+        // Shrunk by 1 cm at each end: the ends sit on pivots 4 cm off the surface, the anchor on it.
+        const hit = w.arena.raycast(a.clone().addScaledVector(dir, 0.01), dir, Math.max(0, len - 0.02), w.broken);
+        expect(hit).toBeNull();
+      }
+      // The anchor end is the hook, pointed along the last stretch.
+      const last = segs[segs.length - 1];
+      expect(last[1].distanceTo(bot.grapple.point)).toBeLessThan(1e-6);
+      const hook = (view as unknown as { hook: Mesh }).hook;
+      const hookAxis = new Vector3(0, 1, 0).applyQuaternion(hook.quaternion);
+      expect(hookAxis.dot(last[1].clone().sub(last[0]).normalize())).toBeGreaterThan(0.999);
+    }
+  });
+
+  it('after a release the pool stays allocated but only one segment shows', () => {
+    const w = woundWorld();
+    const views = new BotViews(w, new Scene());
+    views.sync();
+    views.update(1, 1 / 60);
+    const view = views.get(0)!;
+    const pool = (view as unknown as { segs: Mesh[] }).segs;
+    const grown = pool.length;
+    expect(grown).toBeGreaterThan(3);
+    const g = w.bots[0].grapple;
+    g.phase = 'flying';
+    g.hookPos.set(10, 10, 10);
+    views.update(1, 1 / 60);
+    expect(pool).toHaveLength(grown);
+    expect(cableSegments(view)).toHaveLength(1);
+  });
+
+  it('dispose() frees the pooled segments’ shared geometry and material once each', () => {
+    const w = woundWorld();
+    const scene = new Scene();
+    const views = new BotViews(w, scene);
+    views.sync();
+    views.update(1, 1 / 60);
+    const view = views.get(0)!;
+    const pool = (view as unknown as { segs: Mesh[] }).segs;
+    expect(pool.length).toBeGreaterThan(3);
+    expect(new Set(pool.map((m) => m.geometry)).size).toBe(1);
+    expect(new Set(pool.map((m) => m.material)).size).toBe(1);
+    const mine = resources([...scene.children].slice(0, 5));
+    const geoDispose = vi.spyOn(BufferGeometry.prototype, 'dispose');
+    const matDispose = vi.spyOn(Material.prototype, 'dispose');
+    view.dispose(scene);
+    expect(scene.children).toHaveLength(5);
+    for (const m of pool) expect(m.parent?.parent ?? null).toBeNull(); // the segment group left the scene
+    const freedGeo = geoDispose.mock.contexts;
+    const freedMat = matDispose.mock.contexts;
+    expect(freedGeo.filter((c) => c === pool[0].geometry)).toHaveLength(1);
+    expect(freedMat.filter((c) => c === pool[0].material)).toHaveLength(1);
+    expect(new Set(freedGeo)).toEqual(mine.geometries);
+    expect(freedGeo).toHaveLength(mine.geometries.size);
+    expect(freedMat).toHaveLength(mine.materials.size);
   });
 });
 

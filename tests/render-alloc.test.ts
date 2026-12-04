@@ -9,6 +9,7 @@ import { NO_BOT } from '../src/sim/constants';
 import type { SimEvent } from '../src/sim/events';
 import { FakeElement, installFakeDom } from './fakeDom';
 import { makeWorld, placeBot } from './helpers';
+import { woundWorld } from './wrapScene';
 
 /**
  * Counts every Vector3 and Color made through the 'three' entry point (all of
@@ -132,5 +133,36 @@ describe('render hot paths (render-per-frame-allocations)', () => {
     expect(count(() => {
       for (let i = 0; i < 240; i++) s.beforeStep();
     }).vectors).toBe(0);
+  });
+
+  it('a frame with wrapped cables (an arc round a pillar, a bend over a box edge) allocates nothing', () => {
+    const w = woundWorld();
+    expect(w.bots.map((b) => b.grapple.pivots.map((p) => p.kind))).toEqual([[1], [0]]);
+    const views = new BotViews(w, new Scene());
+    views.sync();
+    const frame = (dt: number) => views.update(0.5, dt);
+    for (let i = 0; i < 3; i++) frame(1 / 60); // warm-up: the segment pool grows to fit the polyline
+    expect(count(() => {
+      for (let i = 0; i < 120; i++) frame(1 / 144);
+    })).toEqual(none);
+  });
+
+  it('wrap sparks write straight into the spark pool', () => {
+    vi.useFakeTimers();
+    installFakeDom();
+    const w = woundWorld(1);
+    const fx = new Fx(w);
+    const live = () => (fx as unknown as { sparkLife: Float32Array }).sparkLife.filter((l) => l > 0).length;
+    const point = new Vector3(3.54, 10, 0);
+    const wrap = { type: 'cableWrap', bot: 0, collider: 0, point, wrapped: true } as SimEvent;
+    fx.update(1 / 60);
+    fx.handle(wrap);
+    expect(live()).toBe(4); // a third of the latch burst
+    fx.handle({ ...wrap, wrapped: false } as SimEvent);
+    expect(live()).toBe(4); // coming off makes no sparks
+    expect(count(() => {
+      for (let i = 0; i < 50; i++) fx.handle(wrap);
+      fx.update(1 / 60);
+    })).toEqual(none);
   });
 });

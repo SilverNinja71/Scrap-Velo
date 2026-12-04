@@ -3,7 +3,7 @@ import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
 import { BotView } from './botView';
 
-/** One BotView per bot, kept in step with the sim (main.ts owns one). */
+/** One BotView per bot, kept in step with the sim (main.ts owns one). Views get the arena for wrapped cables. */
 export class BotViews {
   private views: BotView[] = [];
 
@@ -19,7 +19,7 @@ export class BotViews {
       const v = this.views[i];
       if (v && v.archetypeId === bots[i].archetype) continue;
       v?.dispose(this.parent);
-      this.views[i] = new BotView(bots[i]);
+      this.views[i] = new BotView(bots[i], this.world.arena);
       this.views[i].addTo(this.parent);
     }
   }
