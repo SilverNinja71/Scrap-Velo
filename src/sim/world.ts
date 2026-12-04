@@ -1,10 +1,17 @@
 import { Vector3 } from 'three';
 import { Arena, type ArenaDef, type Collider } from './arena';
 import type { ArchetypeId } from './archetypes';
-import { cloneValue, createBot, profileOf, type Bot } from './bot';
+import { assignInPlace, cloneValue, createBot, profileOf, type Bot } from './bot';
 import { DT, NO_BOT, TICK_RATE, toMph } from './constants';
-import type { Contact } from './collision';
-import { pressDefense, resolveMaceContacts, ringOutCredit, updateParry } from './combat';
+import { sweptPointSphere, type Contact } from './collision';
+import {
+  applyLaunch,
+  pressDefense,
+  resolveMaceContacts,
+  ringOutCredit,
+  updateParry,
+  type BodyContacts,
+} from './combat';
 import type { SimEvent, SimEventOf, SimEventType } from './events';
 import {
   applyReel,
@@ -15,7 +22,7 @@ import {
   updateHookFlight,
   type GrappleTarget,
 } from './grapple';
-import { applyHazards, tryAttachRail, updateHeat, updateRail } from './heat';
+import { applyHazards, detachRail, thrustersOnline, tryAttachRail, updateHeat, updateRail } from './heat';
 import { copyIntent, neutralIntent, type BotIntent } from './intent';
 import { resetMace, updateMaceHead, updateMaceInput } from './mace';
 import { applyControl, integrate } from './movement';
@@ -31,6 +38,25 @@ export interface WorldSnapshot {
 type Listener = (e: SimEvent) => void;
 
 const NEUTRAL = neutralIntent();
+const bodyNormal = new Vector3();
+const relStart = new Vector3();
+const relEnd = new Vector3();
+
+/**
+ * Bit per tap button for the hit-stop input buffer (Bot.frozenHeld / frozenPresses). The grapple is a
+ * hold (press fires, release lets go), so its bit is 0: a trigger tap inside a freeze is not replayed.
+ */
+const TAP_BIT = { jet: 1, dash: 2, grapple: 0, mace: 8, defense: 16, dodge: 32 } as const;
+
+function tapsHeld(i: BotIntent): number {
+  return (
+    (i.jet ? TAP_BIT.jet : 0) |
+    (i.dash ? TAP_BIT.dash : 0) |
+    (i.mace ? TAP_BIT.mace : 0) |
+    (i.defense ? TAP_BIT.defense : 0) |
+    (i.dodge ? TAP_BIT.dodge : 0)
+  );
+}
 
 /**
  * The deterministic, render-free simulation. Call `step(intents)` exactly
@@ -49,6 +75,11 @@ export class World {
   /** Events raised during the most recent step. */
   readonly events: SimEvent[] = [];
   private listeners: Listener[] = [];
+  /**
+   * Per-tick scratch: what collideBots saw this tick, read by the mace contact pass right after it.
+   * Rewritten every step before it is read, so snapshots never need it.
+   */
+  private readonly bodyContacts: BodyContacts = { n: 0, velBefore: [], time: [] };
 
   constructor(arenaDef: ArenaDef, tuning: Tuning = defaultTuning()) {
     this.arena = new Arena(arenaDef);
@@ -65,36 +96,23 @@ export class World {
     return bot;
   }
 
-  /** Puts a bot back in play. Game modes decide when; the sandbox does it on ring-out. */
+  /**
+   * Puts a bot back in play. Game modes decide when; the sandbox does it on ring-out.
+   * Every transient field returns to its createBot default, so fields added later reset too, and
+   * timers frozen while the bot was out (EMP, dodge, dash, rail re-attach) cannot carry over. Only
+   * who the bot is (id, team, chassis) survives, plus Instability when `resetInstability` is false.
+   * Cables on the bot are cut; it stands at the spawn with neutral input and its mace hanging.
+   */
   respawnBot(id: number, spawnIndex = id, resetInstability = true): void {
     const bot = this.bots[id];
     const spawn = this.arena.spawns[spawnIndex % this.arena.spawns.length];
     this.cutCablesTo(bot);
+    const instability = bot.instability;
+    assignInPlace(bot, createBot(bot.id, bot.archetype, bot.team));
+    if (!resetInstability) bot.instability = instability;
     bot.pos.copy(spawn.pos);
     bot.prevPos.copy(spawn.pos);
-    bot.vel.set(0, 0, 0);
     bot.yaw = spawn.yaw;
-    bot.out = false;
-    bot.grounded = false;
-    bot.heat = 0;
-    bot.overheat = 0;
-    if (resetInstability) bot.instability = 0;
-    bot.hitstop = 0;
-    bot.hasPendingLaunch = false;
-    bot.hitstun = 0;
-    bot.invuln = 0;
-    bot.parryTimer = 0;
-    bot.parryCooldown = 0;
-    bot.counterTimer = 0;
-    bot.grapple.phase = 'none';
-    bot.grapple.targetBot = NO_BOT;
-    bot.grapple.winchStun = 0;
-    bot.grapple.cooldown = 0;
-    bot.grapple.slingshot = 0;
-    bot.rail.id = -1;
-    bot.lastHitBy = NO_BOT;
-    bot.lastHitTick = -1;
-    copyIntent(NEUTRAL, bot.prevIntent);
     resetMace(bot);
   }
 
@@ -162,14 +180,13 @@ export class World {
     this.events.length = 0;
     const bots = this.bots;
 
-    for (const bot of bots) {
-      if (bot.out) continue;
-      bot.prevPos.copy(bot.pos);
-      this.controlBot(bot, intents[bot.id] ?? NEUTRAL);
-    }
+    // Every start-of-tick position first, so control code reads rivals where they stood when the tick
+    // began (swing assist), not where the lower ids have already moved them.
+    for (const bot of bots) if (!bot.out) bot.prevPos.copy(bot.pos);
+    for (const bot of bots) if (!bot.out) this.controlBot(bot, intents[bot.id] ?? NEUTRAL);
 
     for (const bot of bots) if (!bot.out) updateHookFlight(this, bot);
-    for (const bot of bots) if (!bot.out) solveTether(this, bot);
+    for (const bot of bots) if (!bot.out) solveTether(this, bot, true); // also counts taut time, once a tick
     for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
     this.collideBots();
     for (const bot of bots) if (!bot.out) solveTether(this, bot);
@@ -177,26 +194,34 @@ export class World {
     for (const bot of bots) {
       if (bot.out || bot.hitstop > 0) continue;
       applyHazards(this, bot);
-      if (!bot.grounded) tryAttachRail(this, bot);
+      tryAttachRail(this, bot); // grounded bots too: landing lifts the lock on the rail last left
+      if (bot.rail.id >= 0) bot.launched = false; // Catching a rail ends a launch.
       updateMaceHead(this, bot, bot.prevIntent.mace);
     }
-    resolveMaceContacts(this);
+    resolveMaceContacts(this, this.bodyContacts);
     for (const bot of bots) if (!bot.out) this.checkRingOut(bot);
   }
 
   private controlBot(bot: Bot, intent: BotIntent): void {
     if (bot.hitstop > 0) {
       bot.hitstop -= DT;
-      if (bot.hitstop > 0) return; // Frozen; prevIntent untouched so presses buffer.
-      bot.hitstop = 0;
-      if (bot.hasPendingLaunch) {
-        bot.vel.copy(bot.pendingLaunch);
-        bot.hasPendingLaunch = false;
-        bot.grounded = false;
+      if (bot.hitstop > 0) {
+        // Frozen. prevIntent keeps the pre-freeze buttons; a tap made now is kept for the first free tick,
+        // even if it is let go before then.
+        const held = tapsHeld(intent);
+        bot.frozenPresses |= held & ~bot.frozenHeld;
+        bot.frozenHeld = held;
+        return;
       }
+      bot.hitstop = 0;
     }
+    // A stored launch lands on the first free tick: as the freeze ends, or next tick if there was none.
+    applyLaunch(this, bot);
     const prev = bot.prevIntent;
-    const pressed = (k: 'jet' | 'dash' | 'grapple' | 'mace' | 'defense' | 'dodge') => intent[k] && !prev[k];
+    const buffered = bot.frozenPresses;
+    bot.frozenPresses = 0;
+    const pressed = (k: 'jet' | 'dash' | 'grapple' | 'mace' | 'defense' | 'dodge') =>
+      (intent[k] && !prev[k]) || (buffered & TAP_BIT[k]) !== 0;
     const released = (k: 'grapple' | 'mace') => !intent[k] && prev[k];
 
     this.tickTimers(bot);
@@ -206,23 +231,34 @@ export class World {
     if (pressed('defense')) pressDefense(this, bot);
     updateParry(this, bot, intent.defense, DT);
 
-    // Grapple.
-    if (pressed('grapple') && bot.grapple.phase === 'none') fireGrapple(this, bot, intent.aim, intent.lockTarget);
-    else if (released('grapple')) releaseGrapple(this, bot);
+    // Grapple. RT is a hold: a press the grapple cannot act on yet (its cooldown after a release or miss)
+    // is kept and fires the moment it can, with that tick's aim and lock, for as long as RT stays held.
+    // A press during an EMP winch stun is dropped: the stun is the punishment.
+    const gs = bot.grapple;
+    if (pressed('grapple') && gs.phase === 'none' && gs.winchStun <= 0) gs.queued = true;
+    if (!intent.grapple) gs.queued = false;
+    if (released('grapple')) releaseGrapple(this, bot);
+    else if (gs.queued && gs.phase === 'none' && fireGrapple(this, bot, intent.aim, intent.lockTarget)) {
+      gs.queued = false; // one shot per press: a miss while RT stays held does not fire again
+    }
     applyReel(this, bot, Math.max(-1, Math.min(1, intent.reel)));
 
     // Mace.
     updateMaceInput(this, bot, intent, pressed('mace'), released('mace'));
 
-    // Movement.
+    // Movement. A dodge that will really fire leaves the rail first (vel still holds the
+    // grind velocity), so its brake and sidestep are integrated like anywhere else.
+    if (bot.rail.id >= 0 && pressed('dodge') && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) detachRail(this, bot);
     if (bot.rail.id >= 0) {
-      updateRail(this, bot, pressed('jet'));
-      if (pressed('dodge')) applyControl(this, bot, intent, { jet: false, dash: false, dodge: true });
+      updateRail(this, bot, pressed('jet'), intent.move);
     } else {
       applyControl(this, bot, intent, { jet: pressed('jet'), dash: pressed('dash'), dodge: pressed('dodge') });
       integrate(this, bot);
     }
+    // A launch is spent once the bot slows below wall-bounce speed (checked once per tick, after movement).
+    if (bot.launched && bot.vel.length() < this.tuning.combat.wallBounceMinSpeed) bot.launched = false;
     copyIntent(intent, prev);
+    bot.frozenHeld = tapsHeld(intent);
   }
 
   private tickTimers(bot: Bot): void {
@@ -246,6 +282,9 @@ export class World {
     const a = this.tuning.arena;
     const c = this.tuning.combat;
     const r = profileOf(bot).radius;
+    // Set when a knock-off-strength launch lands; lasts until the bot takes control back or slows down.
+    // Hit-stun alone (a light tap) does not count.
+    const launched = bot.launched;
     let grounded = false;
     let impactReported = false;
     for (let iter = 0; iter < 3; iter++) {
@@ -256,7 +295,7 @@ export class World {
         const vn = bot.vel.dot(nrm);
         const intoMph = toMph(-vn);
         const threshold = Number.isNaN(collider.breakMph) ? a.barrierBreakMph : collider.breakMph;
-        if (collider.breakable && intoMph >= threshold && (!a.barrierRequiresLaunch || bot.hitstun > 0)) {
+        if (collider.breakable && intoMph >= threshold && (!a.barrierRequiresLaunch || launched)) {
           this.broken[collider.id] = true;
           bot.vel.multiplyScalar(a.barrierSpeedKept);
           this.emit({
@@ -272,7 +311,7 @@ export class World {
         }
         bot.pos.addScaledVector(nrm, contact.depth);
         if (vn < 0) {
-          const bounce = bot.hitstun > 0 && -vn > c.wallBounceMinSpeed;
+          const bounce = launched && -vn > c.wallBounceMinSpeed;
           bot.vel.addScaledVector(nrm, -vn * (bounce ? 1 + c.wallBounceRestitution : 1));
           if (!impactReported && (bounce || intoMph > 25)) {
             impactReported = true;
@@ -297,7 +336,16 @@ export class World {
   private collideBots(): void {
     const bots = this.bots;
     const e = this.tuning.combat.bodyRestitution;
-    const n = new Vector3();
+    const n = bodyNormal;
+    // Record for the mace contact pass (bot ids are indices): velocities before any bump, and when
+    // within the tick each bumping pair met.
+    const rec = this.bodyContacts;
+    const nb = bots.length;
+    rec.n = nb;
+    while (rec.velBefore.length < nb) rec.velBefore.push(new Vector3());
+    while (rec.time.length < nb * nb) rec.time.push(-1);
+    for (let i = 0; i < nb; i++) rec.velBefore[i].copy(bots[i].vel);
+    for (let k = 0; k < nb * nb; k++) rec.time[k] = -1;
     for (let i = 0; i < bots.length; i++) {
       const A = bots[i];
       if (A.out) continue;
@@ -315,10 +363,20 @@ export class World {
         const wB = B.hitstop > 0 ? 0 : 1 / profileOf(B).mass;
         const wS = wA + wB;
         if (wS <= 0) continue;
+        // Swept start-of-tick to now; 0 if the bodies already overlapped when the tick began.
+        relStart.subVectors(A.prevPos, B.prevPos);
+        relEnd.subVectors(A.pos, B.pos);
+        const met = Math.max(0, sweptPointSphere(relStart, relEnd, minD));
+        rec.time[i * nb + j] = met;
+        rec.time[j * nb + i] = met;
         const push = (minD - d) / wS;
         A.pos.addScaledVector(n, -push * wA);
         B.pos.addScaledVector(n, push * wB);
-        const vRel = B.vel.dot(n) - A.vel.dot(n);
+        // A hit-stopped bot is not moving (and has no weight): its stored velocity, e.g. a parry
+        // recoil or the speed it had before the hit, must not kick whoever touches it.
+        const vA = A.hitstop > 0 ? 0 : A.vel.dot(n);
+        const vB = B.hitstop > 0 ? 0 : B.vel.dot(n);
+        const vRel = vB - vA;
         if (vRel < 0) {
           const j = (-(1 + e) * vRel) / wS;
           A.vel.addScaledVector(n, -j * wA);

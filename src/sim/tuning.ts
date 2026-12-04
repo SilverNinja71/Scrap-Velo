@@ -48,11 +48,24 @@ export interface Tuning {
     latchConversion: number;
     releaseBoost: number;
     releaseBoostMinSpeed: number;
+    /**
+     * Seconds the cable must have been taut since the latch for a release to count as a slingshot (boost
+     * and low-drag window). Keeps a latch-and-let-go tap from being free, heat-free propulsion; short enough
+     * that a quick hook-turn round a post still counts.
+     */
+    slingshotMinTaut: number;
     slingshotWindow: number;
     slingshotDragScale: number;
     cooldown: number;
   };
   combat: {
+    /**
+     * Share of the target's own speed a strike is credited with (see combat.ts impactSpeed). Impact speed
+     * is min(|vA − vB|, |vA| + this · |vB|), so a standing swing at a diver only gets a sliver of the
+     * diver's speed, while a chase at equal speeds still barely nudges. Not applied between two bots joined
+     * by a latched grapple: they score the full |vA − vB|.
+     */
+    targetSpeedCredit: number;
     /** Below this impact speed (mph) a hit barely registers. */
     minimalHitMph: number;
     minimalHitInstability: number;
@@ -63,6 +76,11 @@ export interface Tuning {
     /** How strongly current Instability % amplifies knockback. */
     knockbackGrowth: number;
     minimalKnockbackMax: number;
+    /**
+     * A hit or shockwave push faster than this (m/s) knocks the target off its grapple and rail and
+     * cancels its swing on contact. Lighter ones still move it once the launch lands.
+     */
+    knockOffSpeed: number;
     launchLift: number;
     spikeThresholdY: number;
     hitstopAt80Mph: number;
@@ -115,12 +133,20 @@ export interface Tuning {
     forgeBoost: number;
     forgeSpeedCap: number;
     forgeHeatPerSec: number;
+    /**
+     * Coolant vents heat every tick, but while a bot stays inside it raises
+     * `coolantVent` (a VFX burst and a hiss) only each time this much heat (%)
+     * has been vented. Entry and a cancelled stall always raise it.
+     */
+    coolantVentStep: number;
     railSnapRadius: number;
     railTargetSpeed: number;
     railAccel: number;
     railHeatPerSec: number;
     railMinEntrySpeed: number;
     railJumpOff: number;
+    /** Push (m/s) along the stick on a rail jump: the stick is otherwise ignored while grinding. */
+    railJumpSide: number;
     railReattachDelay: number;
   };
   arena: {
@@ -166,11 +192,13 @@ export function defaultTuning(): Tuning {
       latchConversion: 0.6,
       releaseBoost: 4,
       releaseBoostMinSpeed: 14,
+      slingshotMinTaut: 0.2,
       slingshotWindow: 0.6,
       slingshotDragScale: 0.25,
       cooldown: 0.2,
     },
     combat: {
+      targetSpeedCredit: 0.15,
       minimalHitMph: 15,
       minimalHitInstability: 1,
       instabilityScale: 0.9,
@@ -179,6 +207,7 @@ export function defaultTuning(): Tuning {
       knockbackPerMph: 0.22,
       knockbackGrowth: 1.1,
       minimalKnockbackMax: 3.5,
+      knockOffSpeed: 15,
       launchLift: 0.35,
       spikeThresholdY: -0.6,
       hitstopAt80Mph: 0.06,
@@ -230,12 +259,14 @@ export function defaultTuning(): Tuning {
       forgeBoost: 20,
       forgeSpeedCap: 46,
       forgeHeatPerSec: 45,
+      coolantVentStep: 25,
       railSnapRadius: 2.5,
       railTargetSpeed: 42,
       railAccel: 25,
       railHeatPerSec: 40,
       railMinEntrySpeed: 5,
       railJumpOff: 10,
+      railJumpSide: 6,
       railReattachDelay: 0.5,
     },
     arena: {

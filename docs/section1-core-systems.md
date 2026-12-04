@@ -20,9 +20,13 @@ npm test
 npm run build
 ```
 
-`npm run build` writes a static site to `dist/` with `index.html` at the root. It needs no server or network, so it meets the jam's offline-review rule. It is about 680 KB in total and 166 KB gzipped for the JS.
+`npm run build` writes a static site to `dist/` with `index.html` at the root. It needs no server or network, so it meets the jam's offline-review rule. It is about 685 KB in total and 169 KB gzipped for the main JS.
 
-In the sandbox, **H** shows controls, **`** opens the live tuning panel, **R** resets bots and barriers, and **1 / 2 / 3** switch your chassis to Valkyrie, Strider or Anvil.
+In the sandbox, **H** shows controls, **`** opens the live tuning panel, **R** resets bots and barriers, and **1 / 2 / 3** switch your chassis to Valkyrie, Strider or Anvil. Browser shortcuts (Ctrl, Cmd or Alt plus a key) are left to the browser, so Ctrl+R still reloads.
+
+In the tuning panel, **Copy tuning JSON** exports `{ tuning, archetypes, camera }`, where `camera` holds `fovMin`, `fovMax`, `baseDistance` and `lockStrength`. **Restore default tuning** resets those three in place and leaves player preferences (sensitivity, invert Y) alone. The panel's chassis dropdown follows the 1 / 2 / 3 keys.
+
+Licences: `public/THIRD_PARTY_LICENSES.txt` ships at the build root with the three.js and lil-gui MIT notices; add the notice of any new bundled dependency there. `package.json` declares MPL-2.0 to match `LICENSE`.
 
 ## Engine decision
 
@@ -51,27 +55,35 @@ src/sim/      Deterministic 120 Hz simulation. No DOM, no rendering.
   arena.ts      ArenaDef data format, runtime colliders, rails, hazards
 src/input/    Device bindings (pad-first, full M&K parity) → PlayerInput
 src/render/   three.js views: camera rig, bots, greybox arena, FX, HUD, SFX
-src/game/     Sandbox harness, player controller, tuning panel
+src/game/     Sandbox harness, player controller, tuning panel, SimLoop, shell (start card, audio unlock)
 src/arenas/   Greybox Orbital Scrapyard + a flat test arena
-tests/        Vitest: physics and combat behaviour (36 tests)
+tests/        Vitest: simulation, input, HUD and render behaviour (178 tests)
 ```
 
-The loop in `main.ts` runs the simulation at a fixed 120 Hz with an accumulator and draws at display rate, interpolating between ticks. Tick cost is about 0.015 ms for 4 bots.
+`SimLoop` (`src/game/simLoop.ts`, driven from `main.ts`) runs the simulation at a fixed 120 Hz with an accumulator and draws at display rate, interpolating between ticks. Tick cost is about 0.011 ms for 4 bots.
 
 ## 1.1 Magnetic grapple and tether physics
 
 | Piece | Behaviour |
 |---|---|
-| Targeting | A raycast hits metal (colliders are metallic unless `metallic: false`). A **magnetic snap cone** (12°) prefers rival bots first, then authored anchors. An anchor within 6° of the reticle beats a wall hit. A soft-locked rival gets a doubled cone. The HUD shows the snap target before you fire. |
+| Targeting | A raycast hits metal (colliders are metallic unless `metallic: false`). A **magnetic snap cone** (12°) prefers rival bots first, then authored anchors. An anchor within 6° of the reticle beats a wall hit. A soft-locked rival gets a doubled cone. A shot reads rivals where they stood when the tick began, so bot ids never decide what it targets. The HUD shows the snap target before you fire, and that is what a press on the next tick fires at. |
+| Firing (RT) | RT is a hold. A press while the grapple cools down (0.2 s after a release or a miss) is **queued** (`grapple.queued`) and fires the moment the cooldown ends, with that tick's aim and lock, as long as RT stays held. Letting go cancels it. One press fires one shot: a miss while RT stays held does not fire again. A press during an EMP winch stun is dropped. |
 | Hook flight | 220 m/s. It homes on bots, and a dodging bot (evade frames) makes it miss. It flies out empty to full range if nothing is magnetic. |
-| Cable | Unilateral **XPBD** distance constraint, solved twice per 120 Hz tick. It can go slack but never stretches past its rest length; tested to < 5 cm while swinging. Bot-to-bot cables are mass-weighted, so a Valkyrie barely moves an Anvil. |
+| Hook sweep | Each tick's stretch of flight is swept against the arena (`sweepHook` in `grapple.ts`), broken barriers excepted. Metal in the way catches the hook there: it latches on that wall at the strike point. Anything else in the way is a miss. So a rival who ducks behind cover is not latched through it, and an empty shot stops at the first solid it meets. The sweep stops a body radius short of a rival (the hook reaches its surface first) and 0.3 m short of an anchor (the gap it hangs off its pillar). |
+| Latch distance | A hook latches only within the grapple range of the muzzle, plus 1.2 radii for a rival (the same reach targeting accepts; `latchReach`). Past that, mid-flight or on arrival, it misses. The cable takes the real distance as its length, so a latch never pulls you in. Paying out stops at the range, or at the latched length if that was a little past it. |
+| Cable | Unilateral **XPBD** distance constraint, solved twice per 120 Hz tick. It can go slack but never stretches past its rest length; tested to < 5 cm while swinging. Bot-to-bot cables are mass-weighted, so a Valkyrie barely moves an Anvil. An end frozen in hit-stop counts as standing still (`cableEndVel`), so a frozen rival's stored recoil cannot yank you and your winch pulls at its normal rate. A grinding end still tows at its rail speed. |
 | Latch conversion | On latch, 60% of the radial kinetic energy is redirected into orbit. Speed is preserved and the motion is a spiral, not a stop. Diving straight at a target whips you around its right side. |
 | Winch (LT) | Reeling in applies a real, mass-weighted pull, which yanks rivals toward you. Because the cable force is central, angular momentum (r·v<sub>t</sub>) is conserved, so shortening the radius spins the orbit up. Tested within 3%. |
-| Release | Velocity is kept exactly. Above 14 m/s you also get +4 m/s **slingshot** and a 0.6 s window of 75% less drag. |
+| Release | Velocity is kept exactly. After a real swing you also get +4 m/s **slingshot** and a 0.6 s window of 75% less drag. A real swing means above 14 m/s with the cable taut for at least 0.2 s since the latch (`slingshotMinTaut`; `grapple.tautTime` counts it, once per tick the bot is not frozen). A latch-and-let-go tap gets neither, so tapping RT is not free propulsion, while a quick hook-turn round a post still counts. |
 
 ## 1.2 Momentum damage and Instability
 
-Impact speed = |attacker velocity − target velocity| + swing bonus (tap +4 mph, full charge +20 mph). The mace arc itself adds nothing, so a standing swing barely nudges.
+Impact speed = min(|v<sub>A</sub> − v<sub>B</sub>|, |v<sub>A</sub>| + 0.15 · |v<sub>B</sub>|) + swing bonus (tap +4 mph, full charge +20 mph), where A swings and B is struck (`impactSpeed` in `combat.ts`; 0.15 is `targetSpeedCredit`). The striker's own speed is the weapon and the mace arc itself adds nothing:
+
+- A dive into a target at rest scores its full speed. A standing swing at a standing bot barely nudges.
+- A standing swing at a diver gets 15% of the diver's speed: a minimal hit up to a 73 mph diver, and 16.75 mph (+2.1%, a 13 mph launch) against an 85 mph one.
+- A chase at equal speeds barely nudges. In a head-on joust each side scores its own speed plus 15% of the other's.
+- Exception: if either bot's grapple is latched onto the other, the cable makes them one system and the full |v<sub>A</sub> − v<sub>B</sub>| counts. Reeling a rival into your mace, or swinging at a bot that grappled onto you, still hits hard: an Anvil winching a Valkyrie in scores 32.5 mph instead of 16.7.
 
 ```
 gain %    = 0.9 · (mph / 10)^1.6                  (mph ≥ 15)
@@ -79,14 +91,20 @@ gain %    = 0.9 · (mph / 10)^1.6                  (mph ≥ 15)
 knockback = (2 + 0.22 · mph) · (1 + Instability/100 · 1.1)
             · attacker mace mult · target knockbackTaken · charge bonus
 hit-stop  = 60 ms · mph / 80, clamped 17–120 ms, × attacker hit-stop mult
-≥ 80 mph  → radial shockwave (7 m) pushes bystanders
+launch    = knockback (m/s) along the launch direction, as a velocity change:
+            cancel only the part of the target's velocity that opposes it, then add it
+knock-off : launch > 15 m/s (knockOffSpeed) → grapple released, off the rail, swing cancelled
+≥ 80 mph  → radial shockwave (7 m). Each bystander at falloff f = 1 − distance / 7 m gets:
+            gain % = 3 · f
+            push   = 16 · f · knockbackTaken · (1 + (Instability + gain)/100 · 1.1), max 75 m/s
+            hit-stun and knock-off as for a hit of that launch
 ```
 
-Strider hitting Strider with an uncharged swing:
+Strider hitting Strider with an uncharged swing. Impact speed here is the scored speed, tap bonus included; against a target at rest it is the striker's speed + 4 mph:
 
 | Impact speed | Instability gain | Launch @0% | Launch @100% | Launch @150% | Hit-stop | Shockwave |
 |---|---|---|---|---|---|---|
-| 4 mph (standing tap) | +0.3% | 6 mph | 14 mph | 17 mph | 17 ms | no |
+| 4 mph (standing tap on a standing bot) | +0.3% | 6 mph | 14 mph | 17 mph | 17 ms | no |
 | 15 mph | +1.7% | 12 mph | 25 mph | 32 mph | 17 ms | no |
 | 30 mph | +5.2% | 20 mph | 42 mph | 52 mph | 22 ms | no |
 | 50 mph | +11.8% | 33 mph | 65 mph | 81 mph | 38 ms | no |
@@ -94,10 +112,23 @@ Strider hitting Strider with an uncharged swing:
 | 80 mph | +25.1% | 56 mph | 104 mph | 128 mph | 60 ms | yes |
 | 100 mph | +35.8% | 75 mph | 134 mph | 163 mph | 75 ms | yes |
 
-- **Hit-stop** freezes both bots. Knockback is stored and applied when the freeze ends, and button presses made during the freeze are buffered.
+- **Hit-stop** freezes both bots. The launch is stored and lands on the target's first tick out of the freeze (the next tick when there is no freeze).
+- **Presses during hit-stop are kept.** A press of jets, dash, mace, LB or dodge made during the freeze fires on the first tick after it, even if the button was let go before then. A button held since before the freeze does not fire again. The grapple is a hold (release lets go), so only a trigger still held when the freeze ends fires it.
+- **Strikes on the same tick resolve together.** Every strike that connects on a tick is scored from the state before any of them lands, then they land in the order they happened within the tick (ties by bot id), so no outcome depends on bot ids:
+  - Two swings that connect on the same tick both land (a trade). Two attackers striking one target together hit it equally hard.
+  - Being hit does not cancel your own strike that tick. Only a parry does: a parried attacker's later contacts that tick never happen.
+  - A target whose parry window is open deflects every strike that tick. Shockwaves go off after the tick's hits.
+  - Clashes are found the same way before any strike, so a bot in two clashes gets both pushes.
+- **A strike on the tick two bodies bump** is scored, aimed and parried with the velocities from before the bump if the mace got there first within the tick. If the bodies met first, the post-bump velocities count.
+- **A launch changes velocity; it does not replace it.** A target at rest leaves at exactly the launch speed. A slingshotting bot tapped from behind keeps its speed, and a head-on tap stops only its motion against the launch before pushing it back.
+- **Launches add up.** Launches that arrive while one is waiting (a tap during another hit's freeze, a shockwave on a frozen bystander, two clashes) are summed, capped at 75 m/s. Ring-out credit moves to the newer hit or shockwave only if its launch is at least as strong as the launch already waiting, so a tap cannot steal a kill. Clash pushes never move credit, and a waiting clash push alone holds none.
+- **Rails do not protect.** Any launch, even a clash push, takes a grinding bot off its rail when it lands, and then changes its rail velocity as above. A hit or shockwave over 15 m/s (`knockOffSpeed`) also releases the target's grapple and cancels its swing at the moment of contact.
 - **Launch direction** follows the strike, lifted 0.35. A strike pointing well downward stays a spike.
-- **Hit-stun** scales with launch speed: control drops to 20%, and the Air-Brake Dodge still works so you can recover.
-- **Destructible barriers** break when a *launched* bot hits them above **65 mph** (both values are tunable). Below that, launched bots bounce and others slide.
+- **Hit-stun** scales with launch speed: control drops to 20%, and the Air-Brake Dodge still works so you can recover. Shockwave pushes set hit-stun the same way.
+- **Destructible barriers** break when a *launched* bot hits them above **65 mph** (both values are tunable). Below that, launched bots bounce off anything they hit faster than 12 m/s, floors included, and others slide.
+  - A bot is launched (`bot.launched`) from the moment a hit or shockwave launch stronger than 15 m/s (`knockOffSpeed`, the same bar as a knock-off) lands. Clash pushes and light taps do not count: a tapped bot that was already flying fast keeps flying on its own speed, and slides along a barrier instead of breaking it.
+  - It stays launched after its hit-stun runs out and when it touches the ground, so a hard hit can carry it through a barrier 20 m away.
+  - It stops being launched when it jumps, jet-bursts, dashes or dodges (holding the jets does not count), when its grapple latches, when it catches a rail, when it respawns, or when it slows below 12 m/s (`wallBounceMinSpeed`).
 - **Ring-out**: falling below `killY`, passing `ceilingY` or leaving `blastRadius`. Credit goes to the last hitter within 8 s.
 - **Chassis damage stages** for art: 0–49% intact, 50–99% pauldrons shear, 100–149% core exposed, 150%+ critical (sparking).
 
@@ -108,7 +139,7 @@ Strider hitting Strider with an uncharged swing:
 | Thrusters | Left stick | W A S D |
 | Camera / aim | Right stick | Mouse |
 | Jump-jets (hold to hover) | A | Space |
-| Magnetic grapple (hold; release = slingshot) | RT | Right mouse |
+| Magnetic grapple (hold; release from a swing = slingshot) | RT | Right mouse |
 | Reel in / pay out | LT (analog) / D-pad down | Q / E or wheel |
 | Kinetic mace (hold to charge) | RB | Left mouse |
 | Parry / EMP Cable-Snap | LB | F |
@@ -118,10 +149,16 @@ Strider hitting Strider with an uncharged swing:
 
 - **Camera**: third-person follow. FOV goes from 75° at rest to 105° at 100 mph with smoothstep easing. The soft lock eases yaw and pitch toward the rival while manual input still adds on top. Shake is pushed along the strike vector, and an 80+ mph hit adds a 6° FOV kick. The camera is collision-tested so it stays out of walls.
 - **Magnetic Pulse Parry (LB)**: opens a window while held, up to 0.3 s. A deflected strike reverses the attacker's relative velocity at 50% (the "self-recoil"), staggers their mace for 0.4 s and opens a 0.6 s **counter-grapple** window: your next grapple snaps to them with a 35° cone. Whiffing costs a 4 s cooldown.
-- **EMP Cable-Snap (LB while an enemy cable is on you)**: cuts every enemy cable attached to you and stuns those winches for 1.5 s. 3 s cooldown.
+- **EMP Cable-Snap (LB while an enemy cable is on you and the EMP is ready)**: cuts every enemy cable attached to you and stuns those winches for 1.5 s. 3 s cooldown. While the EMP cools down, LB parries even with a cable on you.
 - **Air-Brake Dodge (B)**: costs exactly 25% heat. Brakes velocity to 35% (50% while launched), adds a 17 m/s burst in the stick direction (none = pure brake), and gives 0.15 s of evade frames that mace hits and hooks pass through.
-- **Mace-to-Mace Clash**: two live swings meeting at a closing speed of 12 m/s or more give both bots an 80 ms freeze and push them apart, with no damage.
-- **Mace**: a press swings immediately. Swing direction assists toward a rival in reach, else follows your velocity, else your aim. Holding through recovery spins up a charge (up to 1 s), and releasing fires the charged swing. A press during recovery is buffered.
+- **Mace-to-Mace Clash**: two live swings meeting at a closing speed of 12 m/s or more give both bots an 80 ms freeze and push them apart, with no damage. The push is a launch (see 1.2) that lands when the freeze ends. It gives no ring-out credit and does not count as launched for barriers.
+- **Mace**: a press swings immediately. Swing direction assists toward a rival in reach (where it stood at the start of the tick), else follows your velocity, else your aim. Holding through recovery spins up a charge (up to 1 s), and releasing fires the charged swing. A press during recovery is buffered.
+- **Grapple (RT)**: a press during the 0.2 s cooldown after a release or a miss is queued and fires as soon as it can while RT stays held (see 1.1), so a quick let-go-and-re-grab is never eaten. A press during an EMP winch stun is dropped.
+- **Soft target lock (R3 / T)**: locks the rival nearest your bot, within 120 m. A rival's distance from the screen centre only breaks near-ties (4 m per radian). There is no team filter, since Section 1 is free-for-all; Section 2 should skip teammates.
+- **Input timing**: a tap shorter than a frame stays latched until a simulation tick has read it, so quick taps still land on 144 to 240 Hz displays. The lock toggle is latched per frame. Held keys and buttons are released when the window loses focus or the tab is hidden, and key releases are caught before the tuning panel can swallow them, so no key sticks.
+- **HUD**: the LB chip shows what LB does right now: EMP (orange) while an enemy cable is on you and the EMP is ready, otherwise the parry with its window or cooldown (`defenseAction` in `combat.ts`, the rule `pressDefense` uses). The reticle dims while the grapple cools down or the winch is stunned, and shows QUEUED while a press waits out the cooldown. The HUD writes to the DOM only when a value changes. The snap diamond is placed with the CSS `translate` property because the stylesheet rotates it 45°; never put its position in an inline `transform`.
+- **Sound**: browsers only start audio on a user gesture, so the first key press (other than Esc) or pointer press anywhere unlocks it. Connecting a controller hides the start card and the help panel, and while sound is still locked the feed says "Click or press any key for sound".
+- **Render resolution**: min(devicePixelRatio, 1.75), refreshed on resize and on any frame where the ratio changed, because moving to another monitor fires no resize. There is no lower clamp, so zooming out never grows the drawing buffer.
 
 ## 1.4 Thermal loop and chassis
 
@@ -132,11 +169,13 @@ Strider hitting Strider with an uncharged swing:
 | Air-Brake Dodge | 25% flat |
 | Forge vent | 45%/s, +55 m/s² lift, horizontal boost up to 103 mph |
 | Magnetic rail grind | 40%/s × rail mult; accelerates to 94 mph |
-| Coolant waterfall | Instantly to 0%, and cancels an overheat stall |
+| Coolant waterfall | Instantly to 0%, and cancels an overheat stall. Heat made inside is vented every tick; `coolantVent` fires on entry, on a cancelled stall, then once per 25% vented |
 
 Passive cooling (the per-chassis rate below) pauses for 0.35 s after any heat gain, so hovering and grinding build heat steadily: about 3.5 s of continuous hover overheats a Strider.
 
-At 100% the bot **stalls for 2 s**: no jets, dash or dodge, and only 30% air steering. It then recovers at 40% heat. The grapple still works, since the winch is not a thruster, so a skilled player can swing to safety.
+At 100% the bot **stalls for 2 s**: no jets, dash or dodge, and only 30% air steering. It then recovers at 40% heat. The grapple still works, since the winch is not a thruster, so a skilled player can swing to safety. Rails do not catch a stalled bot.
+
+**Rails** catch an airborne bot within 2.5 m + its radius that moves along them at 5 m/s or more (not while it is in hit-stun or tethered). Catching a rail ends a launch. Jump (A) dismounts with +10 m/s up and 6 m/s along the stick, and the Air-Brake Dodge leaves the rail and sidesteps as usual. After any exit, that rail cannot catch the bot again until it lands, latches its grapple or gets 0.5 m beyond snap reach of it; other rails can catch it after 0.5 s.
 
 | Chassis | Mass | Radius | Top ground speed | Heat gain | Cooling | Knockback taken | Mace (length / head) | Swing | Hits for | Hit-stop |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -148,6 +187,7 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
 
 ## Integration contract for Section 2 (modes, AI, netcode)
 
+- **Client loop**: `SimLoop` (`src/game/simLoop.ts`) samples input, runs fixed 120 Hz steps and consumes taps only after a frame that ran a tick. The start card, help panel and audio unlock are wired in `src/game/shell.ts`.
 - **Control a bot** only through `BotIntent` (`src/sim/intent.ts`), one per bot id, passed to `world.step(intents)` 120 times a second.
   - Buttons are *held* states; the sim derives the edges itself, so a dropped packet cannot leave a stuck press.
   - AI sparring bots produce the same struct. `src/game/sandbox.ts` has throwaway scripted dummies to replace.
@@ -162,12 +202,19 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
   - `hit { attacker, target, speedMph, instabilityGain, knockback, shockwave }`.
   - `barrierBreak`.
   - Score multipliers scaled by impact velocity can read `speedMph` directly.
+- **Teams**: Section 1 is free-for-all. LB's EMP Cable-Snap has no team check (`isTetheredByEnemy` in `grapple.ts` counts any other bot's cable), so team modes need to add one.
 - **Respawns are the mode's call**: `world.respawnBot(id, spawnIndex, resetInstability)`. A rung-out bot stays `out` (frozen, untouchable) until then.
+  - A respawn resets every per-bot field to a fresh bot's: heat, every cooldown (EMP, parry, dodge, dash), grapple, mace, rail, hit-stun, pending launch, `launched` and ring-out credit. It also cuts every cable attached to the bot.
+  - It keeps only the id, team and chassis, plus Instability when `resetInstability` is false.
+  - The bot spawns at rest at the spawn point, facing the spawn's yaw. A new `Bot` field is reset automatically as long as `createBot` sets it.
+  - The sandbox drops a pending respawn when the bot is already back in play, so a mode that respawns bots itself gets no second snap-back.
+- **Chassis changes**: any code may call `world.setArchetype`. `BotViews` rebuilds that bot's model on the next frame and frees the old one.
 - **Useful AI queries**:
-  - `world.grappleTarget(id, aimDir)`: what a grapple would hit.
-  - `computeHit(tuning, attacker, target, relSpeed, charge)`: threat and damage preview without side effects.
+  - `world.grappleTarget(id, aimDir)`: what a grapple would hit. Called between ticks, it names exactly what a press on the next tick fires at (rivals as they stand now, which is where the next tick starts them). Inside a tick, `fireGrapple` reads rivals at `prevPos`; `findGrappleTarget`'s last argument (`inStep`) picks which.
+  - `computeHit(tuning, attacker, target, impactSpeed, charge)`: threat and damage preview without side effects. `impactSpeed` is in m/s: pass `impactSpeed(tuning, attacker, target)`, which applies the striker-speed rule and the cable exception from 1.2.
+  - `defenseAction(world, bot)`: what LB would do now, `'emp'` or `'parry'`.
   - `world.raycast`.
-  - Bot fields: `heat`, `overheat`, `parryCooldown`, `grapple.phase`, `mace.phase`, `hitstun`.
+  - Bot fields: `heat`, `overheat`, `parryCooldown`, `grapple.phase`, `grapple.cooldown`, `grapple.queued` (a press is waiting out the cooldown), `grapple.tautTime` (seconds of taut cable since the latch; 0.2 s makes a release a slingshot), `mace.phase`, `hitstun`, `launched` (flying from a launch over `knockOffSpeed`; it breaks barriers).
 - **Core Dunk battery**: not built. The cleanest path is a ball entity using the same sphere-vs-arena collision and tether solver (a grapple onto it is a bot-to-bot style cable).
 
 ## Integration contract for Section 3 (art, arenas, VFX, audio)
@@ -175,22 +222,24 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
 - **Arenas** are plain data (`ArenaDef` in `src/sim/arena.ts`):
   - Colliders are boxes (with yaw) or vertical cylinders, with `metallic`, `breakable` (with optional `thresholdMph`) and a free-form `tag`.
   - The rest of the def holds `anchors`, `hazards` (forge / coolant volumes), `rails` (polylines), `spawns`, `killY`, `ceilingY` and `blastRadius`.
-  - `src/arenas/scrapyardGreybox.ts` is the reference layout.
+  - `src/arenas/scrapyardGreybox.ts` is the reference layout. `tests/greybox.test.ts` checks that no spawn touches a hazard or collider; copy it for new layouts.
   - Final meshes can replace `ArenaView` as long as colliders match the silhouettes.
 - **Bots**: `BotView` is a procedural placeholder.
   - Swap in Blender meshes and keep the hooks: `instability` stage thresholds (50 / 100 / 150), `heat` and `overheat` for thruster colour, `parryTimer`, `invuln`, `mace.pos` / `mace.phase` / `mace.charge`, `grapple.phase` / `point` / `hookPos`.
   - The mace hangs from `handPoint()` (right side).
+  - `BotView.dispose(parent)` frees the view's geometries and materials. Keep that when real meshes replace it, but do not dispose assets shared between views (refcount them or skip them).
 - **VFX and audio** subscribe to the same events:
   - `hit` (`point`, unit launch `dir`, `speedMph`)
   - `clash`, `parry`, `cableSnap`, `barrierBreak` (`point`, `normal`)
-  - `wallImpact`, `grappleFire` / `Latch` / `Release`, `jet`, `dodge`
+  - `wallImpact`, `grappleFire` / `Latch` / `Miss` / `Release`, `jet`, `dodge`. A hook that strikes cover mid-flight emits `grappleLatch` at the strike point with `targetBot` −1 (metal) or `grappleMiss` (anything else), and leaves `grapple.hookPos` at the strike point.
   - `overheat`, `coolantVent`, `forgeBoost`, `railStart` / `railEnd`, `ringOut`
   - `src/render/fx.ts` and `sfx.ts` are fixed-cost placeholders that show the wiring.
+  - `fx.ts`, `botView.ts` and `hud.ts` keep their per-frame paths allocation-free with scratch objects; replacements should do the same.
 - **Budget today**: the greybox scene is 194 draw calls and 10.5k triangles. Final art should instance repeated props (barges, rails, debris) to keep a laptop at 60 fps.
 
 ## Not done yet / next steps
 
-- Cable wrapping around geometry (the cable currently passes through corners).
+- Cable wrapping around geometry (the cable currently passes through corners; the hook itself no longer does). The pieces it builds on are in `grapple.ts`: `sweepHook` (the first solid on a straight stretch), `latchReach` (how far from the muzzle a hook may latch) and `cableEndVel` (a frozen end stands still).
 - A rebinding UI. Bindings are data in `src/input/bindings.ts`.
 - Per-bot Instability-stage debris (detachable plates) waits on the Section 3 meshes.
 - Feel tuning on real hardware with a pad: all numbers above are first-pass, and the tuning panel's "Copy tuning JSON" button exports changes.

@@ -98,6 +98,9 @@ export interface RailPoint {
   dist: number;
 }
 
+const segTmp = new Vector3();
+const qTmp = new Vector3();
+
 export class Rail {
   readonly points: Vector3[];
   readonly cumulative: number[];
@@ -137,27 +140,24 @@ export class Rail {
     return out.subVectors(this.points[i + 1], this.points[i]).normalize();
   }
 
-  closest(p: Vector3): RailPoint {
-    let best: RailPoint | null = null;
-    const seg = new Vector3();
-    const q = new Vector3();
+  /** Closest point on the polyline. Pass `out` to reuse a result object (the sim calls this every tick). */
+  closest(p: Vector3, out: RailPoint = { point: new Vector3(), tangent: new Vector3(), s: 0, dist: Infinity }): RailPoint {
+    out.dist = Infinity;
     for (let i = 0; i < this.points.length - 1; i++) {
       const a = this.points[i];
-      seg.subVectors(this.points[i + 1], a);
-      const len2 = seg.lengthSq();
-      const t = len2 > 0 ? Math.max(0, Math.min(1, q.subVectors(p, a).dot(seg) / len2)) : 0;
-      q.copy(a).addScaledVector(seg, t);
-      const dist = q.distanceTo(p);
-      if (!best || dist < best.dist) {
-        best = {
-          point: q.clone(),
-          tangent: seg.clone().normalize(),
-          s: this.cumulative[i] + Math.sqrt(len2) * t,
-          dist,
-        };
+      segTmp.subVectors(this.points[i + 1], a);
+      const len2 = segTmp.lengthSq();
+      const t = len2 > 0 ? Math.max(0, Math.min(1, qTmp.subVectors(p, a).dot(segTmp) / len2)) : 0;
+      qTmp.copy(a).addScaledVector(segTmp, t);
+      const dist = qTmp.distanceTo(p);
+      if (dist < out.dist) {
+        out.point.copy(qTmp);
+        out.tangent.copy(segTmp).normalize();
+        out.s = this.cumulative[i] + Math.sqrt(len2) * t;
+        out.dist = dist;
       }
     }
-    return best!;
+    return out;
   }
 }
 

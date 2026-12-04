@@ -11,6 +11,8 @@ import {
   MeshStandardMaterial,
   SphereGeometry,
   Vector3,
+  type BufferGeometry,
+  type Material,
   type Object3D,
 } from 'three';
 import { profileOf, type Bot } from '../sim/bot';
@@ -114,6 +116,7 @@ export class BotView {
 
     this.parryMat = new MeshBasicMaterial({ color: 0x8fe9ff, transparent: true, opacity: 0.25, blending: AdditiveBlending, depthWrite: false });
     this.parry = new Mesh(new SphereGeometry(1.7 * r, 20, 14), this.parryMat);
+    this.parry.name = 'parryField';
     this.parry.visible = false;
 
     this.root.add(this.body, this.parry);
@@ -132,8 +135,26 @@ export class BotView {
     parent.add(this.root, this.maceHead, this.chain, this.cable, this.hook);
   }
 
+  /**
+   * Removes the view and frees its GPU resources. Detaching alone leaks: the
+   * renderer keeps each geometry's buffers and VAOs until it is disposed.
+   * Materials are shared inside a view (frame, accent, cable), hence the Sets;
+   * nothing is shared between views.
+   */
   dispose(parent: Object3D): void {
-    parent.remove(this.root, this.maceHead, this.chain, this.cable, this.hook);
+    const parts = [this.root, this.maceHead, this.chain, this.cable, this.hook];
+    parent.remove(...parts);
+    const geometries = new Set<BufferGeometry>();
+    const materials = new Set<Material>();
+    for (const part of parts) {
+      part.traverse((o) => {
+        if (!(o instanceof Mesh)) return;
+        geometries.add(o.geometry);
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m);
+      });
+    }
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
   }
 
   get archetypeId(): string {
@@ -148,7 +169,7 @@ export class BotView {
   update(bot: Bot, alpha: number, dt: number, renderPosOf: (id: number) => Vector3 | null): void {
     this.time += dt;
     const visible = !bot.out;
-    for (const o of [this.root, this.maceHead, this.chain]) o.visible = visible;
+    this.root.visible = this.maceHead.visible = this.chain.visible = visible;
     if (!visible) {
       this.cable.visible = this.hook.visible = false;
       return;
@@ -205,10 +226,11 @@ export class BotView {
     const charging = bot.mace.phase === 'charging';
     const glow = bot.mace.phase === 'swing' ? 0.9 : charging ? 0.3 + bot.mace.charge * 0.7 : 0;
     this.maceMat.emissive.setRGB(glow, glow * 0.45, glow * 0.1);
-    const hand = new Vector3(
-      this.renderPos.x + Math.cos(bot.yaw) * profileOf(bot).radius * 0.8,
-      this.renderPos.y + profileOf(bot).radius * 0.1,
-      this.renderPos.z - Math.sin(bot.yaw) * profileOf(bot).radius * 0.8,
+    const radius = profileOf(bot).radius;
+    hand.set(
+      this.renderPos.x + Math.cos(bot.yaw) * radius * 0.8,
+      this.renderPos.y + radius * 0.1,
+      this.renderPos.z - Math.sin(bot.yaw) * radius * 0.8,
     );
     stretch(this.chain, hand, this.renderMace);
 
@@ -217,17 +239,20 @@ export class BotView {
     const show = gs.phase !== 'none';
     this.cable.visible = this.hook.visible = show;
     if (show) {
-      const from = muzzle(bot, new Vector3()).add(this.renderPos).sub(bot.pos);
+      const from = muzzle(bot, cableFrom).add(this.renderPos).sub(bot.pos);
       const to = gs.phase === 'latched' ? (gs.targetBot >= 0 ? (renderPosOf(gs.targetBot) ?? gs.point) : gs.point) : gs.hookPos;
       stretch(this.cable, from, to);
       this.cableMat.color.set(gs.phase === 'latched' ? 0x9fe8ff : 0xe0f6ff);
       this.hook.position.copy(to);
-      const d = new Vector3().subVectors(to, from).normalize();
-      this.hook.quaternion.setFromUnitVectors(UP, d);
+      this.hook.quaternion.setFromUnitVectors(UP, hookDir.subVectors(to, from).normalize());
     }
   }
 }
 
+// Scratch for update() (one view updates at a time), so a frame allocates nothing.
+const hand = new Vector3();
+const cableFrom = new Vector3();
+const hookDir = new Vector3();
 const mid = new Vector3();
 const dir = new Vector3();
 

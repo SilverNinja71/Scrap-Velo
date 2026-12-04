@@ -40,6 +40,7 @@ export class Sandbox {
   setPlayerArchetype(a: ArchetypeId): void {
     this.world.setArchetype(this.playerId, a);
     this.world.respawnBot(this.playerId, this.spawnOf.get(this.playerId));
+    this.respawnAt.delete(this.playerId);
   }
 
   setDummyArchetype(index: number, a: ArchetypeId): void {
@@ -47,6 +48,7 @@ export class Sandbox {
     if (!this.world.bots[id]) return;
     this.world.setArchetype(id, a);
     this.world.respawnBot(id, this.spawnOf.get(id));
+    this.respawnAt.delete(id);
   }
 
   resetAll(): void {
@@ -62,10 +64,11 @@ export class Sandbox {
   /** Call once per simulation tick before world.step. */
   beforeStep(): void {
     for (const [id, at] of this.respawnAt) {
-      if (this.world.tick >= at) {
-        this.world.respawnBot(id, this.spawnOf.get(id));
-        this.respawnAt.delete(id);
-      }
+      if (this.world.tick < at) continue;
+      // Only if still out: a chassis switch, a reset or a mode may already
+      // have brought it back, and a second respawn would snap it to spawn.
+      if (this.world.bots[id].out) this.world.respawnBot(id, this.spawnOf.get(id));
+      this.respawnAt.delete(id);
     }
     for (let id = 1; id < this.world.bots.length; id++) this.driveDummy(id, this.intents[id]);
   }
@@ -92,7 +95,9 @@ export class Sandbox {
         it.move.set(Math.sin(t / 200), 0, Math.cos(t / 260)).multiplyScalar(0.5);
         break;
       case 'parry': {
-        const closing = -me.vel.clone().sub(player.vel).dot(it.aim);
+        // -(me.vel - player.vel)·aim, without a temporary vector (same arithmetic).
+        const a = it.aim;
+        const closing = -((me.vel.x - player.vel.x) * a.x + (me.vel.y - player.vel.y) * a.y + (me.vel.z - player.vel.z) * a.z);
         it.defense = !player.out && dist < 9 && closing < -8;
         break;
       }

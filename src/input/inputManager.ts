@@ -32,12 +32,16 @@ export interface InputSettings {
 
 /**
  * Collects keyboard, mouse and gamepad state. Taps shorter than a frame are
- * latched so they still reach the simulation as one held tick.
+ * latched so they still reach the simulation as one held tick: the latch
+ * survives frames that run no tick (most frames above 120 Hz) and is only
+ * dropped by `consumeTaps()` once a tick has read it.
  */
 export class InputManager {
   settings: InputSettings = { mouseSensitivity: 0.0022, stickSensitivity: 3.2, invertY: false, deadzone: 0.18 };
   private down = new Set<string>();
   private latched = new Set<string>();
+  /** Soft-lock tap: read at render rate, so it gets its own per-frame latch (a sim latch would toggle twice). */
+  private lockTap = false;
   private mouseDX = 0;
   private mouseDY = 0;
   private wheel = 0;
@@ -48,15 +52,27 @@ export class InputManager {
   private uiHandlers = new Map<string, () => void>();
 
   constructor(private readonly element: HTMLElement) {
+    // keydown bubbles, so typing into a tuning-panel field never drives the
+    // bot. keyup is captured: lil-gui stops it on a focused control, which
+    // would leave the key held forever.
     window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('keyup', this.onKeyUp, true);
     element.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('mousemove', this.onMouseMove);
     element.addEventListener('wheel', this.onWheel, { passive: false });
     element.addEventListener('contextmenu', (e) => e.preventDefault());
-    window.addEventListener('blur', () => this.down.clear());
+    // No release arrives once focus is gone, so let go of everything.
+    window.addEventListener('blur', this.releaseAll);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.releaseAll();
+    });
   }
+
+  /** Lets go of every held key and mouse button. */
+  private releaseAll = () => {
+    this.down.clear();
+  };
 
   onUiKey(code: string, fn: () => void): void {
     this.uiHandlers.set(code, fn);
@@ -71,13 +87,24 @@ export class InputManager {
   }
 
   private press(code: string): void {
-    if (!this.down.has(code)) this.latched.add(code);
+    if (!this.down.has(code)) {
+      this.latched.add(code);
+      if (KEYBOARD.actions.lock.includes(code)) this.lockTap = true;
+    }
     this.down.add(code);
     this.device = 'kbm';
   }
 
+  /** Drops latched taps. Call after a frame that ran at least one sim tick: that tick saw them held. */
+  consumeTaps(): void {
+    this.latched.clear();
+  }
+
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
+    // Browser and OS shortcuts (Ctrl+R, Ctrl+1, Cmd+W, Alt+F ...) are not game input: leave them to the
+    // browser. Shift is not checked because it is the dodge key.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const ui = this.uiHandlers.get(e.code);
     if (ui) {
       ui();
@@ -138,7 +165,7 @@ export class InputManager {
     return a < dz ? 0 : (Math.sign(v) * (a - dz)) / (1 - dz);
   }
 
-  /** Reads and clears this frame's input. */
+  /** Reads this frame's input and clears the per-frame parts (look deltas, lock tap). */
   sample(dt: number): PlayerInput {
     const s = this.settings;
     const k = KEYBOARD;
@@ -161,7 +188,7 @@ export class InputManager {
       mace: this.held(k.actions.mace),
       defense: this.held(k.actions.defense),
       dodge: this.held(k.actions.dodge),
-      lockPressed: k.actions.lock.some((c) => this.latched.has(c)),
+      lockPressed: this.lockTap,
       device: this.device,
     };
     if (this.wheelTimer > 0) {
@@ -204,9 +231,11 @@ export class InputManager {
     }
     out.device = this.device;
 
+    // Look is applied at render rate, so its deltas are per frame; latched
+    // taps wait for consumeTaps().
     this.mouseDX = 0;
     this.mouseDY = 0;
-    this.latched.clear();
+    this.lockTap = false;
     return out;
   }
 }

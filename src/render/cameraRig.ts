@@ -5,6 +5,20 @@ import type { World } from '../sim/world';
 /** Steep up-look matters: crane hooks and tower anchors sit high overhead. */
 const PITCH_MIN = -1.3;
 const PITCH_MAX = 1.4;
+/** Soft-lock pick range from the player; update() drops a lock past 140 m. */
+const LOCK_RANGE = 120;
+/** Metres one radian off the screen centre is worth: only breaks near-ties between rivals. */
+const LOCK_ANGLE_WEIGHT = 4;
+
+/** The rig's feel-tuning numbers (the tuning panel exports and restores these). */
+export interface CameraTuning {
+  fovMin: number;
+  fovMax: number;
+  baseDistance: number;
+  lockStrength: number;
+}
+
+export const CAMERA_DEFAULTS: Readonly<CameraTuning> = Object.freeze({ fovMin: 75, fovMax: 105, baseDistance: 8, lockStrength: 5 });
 
 /**
  * Dual-mode dynamic camera (Overview §2): third-person follow whose FOV
@@ -12,15 +26,15 @@ const PITCH_MAX = 1.4;
  * that keeps a rival framed without taking away manual aim. Shake is pushed
  * along the strike vector by hit events.
  */
-export class CameraRig {
+export class CameraRig implements CameraTuning {
   readonly camera: PerspectiveCamera;
   yaw = 0;
   pitch = -0.18;
   lockTarget = NO_BOT;
-  fovMin = 75;
-  fovMax = 105;
-  baseDistance = 8;
-  lockStrength = 5;
+  fovMin = CAMERA_DEFAULTS.fovMin;
+  fovMax = CAMERA_DEFAULTS.fovMax;
+  baseDistance = CAMERA_DEFAULTS.baseDistance;
+  lockStrength = CAMERA_DEFAULTS.lockStrength;
 
   private pivot = new Vector3();
   private pivotInit = false;
@@ -69,17 +83,22 @@ export class CameraRig {
       this.lockTarget = NO_BOT;
       return;
     }
-    // Pick the rival closest to the screen centre (angle-weighted by distance).
+    // The rival nearest the player (spec: R3 locks the nearest rival), so an
+    // orbit partner beats a bystander under the reticle. Distance is from the
+    // bot, not the camera, which would favour bots between the two. The angle
+    // off the screen centre only breaks near-ties.
+    const self = world.bots[selfId];
     this.forward(this.fwd);
     let best = NO_BOT;
     let bestScore = Infinity;
     for (const b of world.bots) {
       if (b.id === selfId || b.out) continue;
+      const d = b.pos.distanceTo(self.pos);
+      if (d > LOCK_RANGE) continue;
       this.tmp.subVectors(b.pos, this.camera.position);
-      const d = this.tmp.length();
-      if (d > 120) continue;
-      const ang = Math.acos(Math.max(-1, Math.min(1, this.tmp.dot(this.fwd) / d)));
-      const score = ang * 3 + d / 60;
+      const len = this.tmp.length();
+      const ang = len > 1e-6 ? Math.acos(Math.max(-1, Math.min(1, this.tmp.dot(this.fwd) / len))) : 0;
+      const score = d + LOCK_ANGLE_WEIGHT * ang;
       if (score < bestScore) {
         bestScore = score;
         best = b.id;
@@ -152,6 +171,9 @@ export class CameraRig {
       this.camera.fov = f;
       this.camera.updateProjectionMatrix();
     }
+    // lookAt refreshes the matrices before it sets the new rotation, so they
+    // still hold last frame's. The HUD projects through them before render.
+    this.camera.updateMatrixWorld();
   }
 
   /** Aim ray from the unshaken camera through the reticle. */

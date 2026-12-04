@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mph, TICK_RATE } from '../src/sim/constants';
 import { computeHit } from '../src/sim/combat';
-import { makeWorld, ofType, placeBot, run } from './helpers';
+import { aimAt, makeWorld, ofType, placeBot, run } from './helpers';
 
 describe('momentum damage formula', () => {
   const w = makeWorld(['strider', 'strider', 'valkyrie', 'anvil']);
@@ -142,6 +142,51 @@ describe('mace hits in the world', () => {
     expect(atParry.counter).toBeCloseTo(w.tuning.defense.counterWindow, 6);
     expect(atParry.stagger).toBeCloseTo(w.tuning.defense.attackerStagger, 6);
     expect(w.bots[1].parryCooldown).toBe(0);
+  });
+
+  it('LB parries while an enemy cable is on you and the EMP is cooling down', () => {
+    const w = makeWorld(['strider', 'strider'], (t) => {
+      t.movement.gravity = 0;
+      t.movement.airDragLinear = 0;
+      t.movement.airDragQuadratic = 0;
+    });
+    placeBot(w, 0, [0, 20, 0]);
+    placeBot(w, 1, [0, 20, -15]);
+    const [attacker, defender] = w.bots;
+    const tether = (n: number) =>
+      run(w, n, (_t, i) => {
+        i[0].grapple = true;
+        i[0].aim.copy(aimAt(attacker.pos, defender.pos));
+      });
+    tether(20);
+    expect(attacker.grapple.phase).toBe('latched');
+    // EMP: the cable snaps and the EMP goes on its 3 s cooldown.
+    const snap = run(w, 2, (t, i) => {
+      i[0].grapple = true;
+      i[1].defense = t === 1;
+    });
+    expect(ofType(snap, 'cableSnap')).toHaveLength(1);
+    // The attacker waits out its 1.5 s winch stun and latches again, well inside the EMP cooldown.
+    run(w, Math.ceil(w.tuning.defense.empWinchStun * TICK_RATE) + 2);
+    tether(20);
+    expect(attacker.grapple.phase).toBe('latched');
+    expect(defender.empCooldown).toBeGreaterThan(1);
+    expect(defender.parryCooldown).toBe(0);
+
+    // Now it whips in at 85 mph and swings; the defender holds LB as the attacker closes.
+    attacker.vel.set(0, 0, -mph(85));
+    let swung = false;
+    const events = run(w, TICK_RATE / 2, (_t, i) => {
+      i[0].grapple = true;
+      i[0].aim.set(0, 0, -1);
+      const d = attacker.pos.distanceTo(defender.pos);
+      if (!swung && d < 5) i[0].mace = swung = true;
+      i[1].defense = d < 9;
+    });
+    expect(ofType(events, 'cableSnap')).toHaveLength(0);
+    expect(ofType(events, 'hit')).toHaveLength(0);
+    expect(ofType(events, 'parry').map((p) => [p.defender, p.attacker])).toEqual([[1, 0]]);
+    expect(defender.instability).toBe(0);
   });
 
   it('a parry that catches nothing goes on a 4 s cooldown', () => {

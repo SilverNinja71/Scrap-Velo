@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import type { RayHit } from './arena';
 import { profileOf, type Bot } from './bot';
 import { DT, NO_BOT, toMph } from './constants';
 import { raySphere } from './collision';
@@ -10,16 +11,24 @@ import type { World } from './world';
  *
  *  - Targeting: direct raycast onto metal, plus a magnetic snap cone that
  *    prefers rival bots, then authored anchors.
- *  - Hook flight at a finite speed so latches can be dodged.
+ *  - Hook flight at a finite speed so latches can be dodged. Each tick's stretch
+ *    of flight is swept against the arena (sweepHook): metal in the way catches
+ *    the hook, anything else is a miss, so a homing hook never passes through
+ *    geometry. It latches only within latchReach of the muzzle, at the real
+ *    distance, so a latch never pulls the bot in.
  *  - Cable: a unilateral XPBD distance constraint solved at 120 Hz. It goes
  *    slack but never stretches past its rest length; bot-to-bot cables are
- *    mass-weighted.
+ *    mass-weighted. An end frozen in hit-stop stands still (cableEndVel).
  *  - Latch conversion: on latch, part of the radial (toward / away) velocity is
  *    redirected into the orbit, keeping kinetic energy.
  *  - Reel: shortening the cable conserves angular momentum (L·r constant), so
  *    winding in spikes the orbit's angular velocity.
- *  - Release: velocity is kept exactly, plus a small slingshot boost and a
+ *  - Release: velocity is kept exactly. After a real swing (fast enough, and the
+ *    cable taut for slingshotMinTaut) it adds a small slingshot boost and a
  *    window of reduced drag.
+ *
+ * Cable wrapping (a later cableWrap.ts) builds on sweepHook, latchReach and
+ * cableEndVel; everything here treats the cable as one straight segment.
  */
 
 export type GrappleTargetKind = 'bot' | 'anchor' | 'surface';
@@ -34,7 +43,17 @@ export interface GrappleTarget {
 }
 
 const muzzleTmp = new Vector3();
+const aimOrigin = new Vector3();
 const toCand = new Vector3();
+
+/** Direct-ray targeting hits a rival's sphere inflated by this factor (and the hook may latch that far out). */
+const BOT_SNAP_INFLATE = 1.2;
+/** Authored anchors hang this far off their pillar or boom: occlusion tests and the hook sweep stop short by it. */
+const ANCHOR_CLEARANCE = 0.3;
+/** A cable this close to its full length counts as taut (it is pulling, or about to). */
+const TAUT_TOLERANCE = 1e-3;
+/** Taut time is a sum of DT steps; this absorbs its rounding when it is compared with a threshold. */
+const TAUT_TIME_EPS = 1e-9;
 
 export function muzzle(bot: Bot, out: Vector3 = muzzleTmp): Vector3 {
   return out.set(bot.pos.x, bot.pos.y + profileOf(bot).radius * 0.4, bot.pos.z);
@@ -47,6 +66,12 @@ export function grappleRange(w: World, bot: Bot): number {
 /**
  * What a grapple fired now would latch onto. Also drives the HUD reticle.
  * `coneDeg` overrides the snap cone (counter-grapple window after a parry).
+ *
+ * `inStep`: true only when firing inside World.step's control loop. Rivals are then read at prevPos, where
+ * they stood when the tick began, so the result does not depend on which ids have already moved this tick
+ * (as chooseSwingDir). Between ticks (HUD reticle, AI) rivals are read at pos, which is exactly where the
+ * next tick starts them, so the reticle names what a press on the next tick fires at. The bot's own muzzle
+ * is its pos either way: the grapple fires before the bot moves in its tick.
  */
 export function findGrappleTarget(
   w: World,
@@ -54,9 +79,10 @@ export function findGrappleTarget(
   aim: Vector3,
   lockTarget = NO_BOT,
   coneDeg = w.tuning.grapple.snapConeDeg,
+  inStep = false,
 ): GrappleTarget | null {
   const g = w.tuning.grapple;
-  const origin = muzzle(bot, new Vector3());
+  const origin = muzzle(bot, aimOrigin);
   const range = grappleRange(w, bot);
   const surface = w.arena.raycast(origin, aim, range, w.broken);
   const wallT = surface ? surface.t : range;
@@ -66,10 +92,11 @@ export function findGrappleTarget(
   let directT = wallT;
   for (const o of w.bots) {
     if (o.id === bot.id || o.out) continue;
-    const t = raySphere(origin, aim, o.pos, profileOf(o).radius * 1.2, directT);
+    const at = inStep ? o.prevPos : o.pos;
+    const t = raySphere(origin, aim, at, profileOf(o).radius * BOT_SNAP_INFLATE, directT);
     if (t >= 0 && t < directT) {
       directT = t;
-      direct = { kind: 'bot', point: o.pos.clone(), bot: o.id, collider: -1, angle: 0 };
+      direct = { kind: 'bot', point: at.clone(), bot: o.id, collider: -1, angle: 0 };
     }
   }
   if (direct) return direct;
@@ -80,7 +107,8 @@ export function findGrappleTarget(
   let best: GrappleTarget | null = null;
   for (const o of w.bots) {
     if (o.id === bot.id || o.out) continue;
-    toCand.subVectors(o.pos, origin);
+    const at = inStep ? o.prevPos : o.pos;
+    toCand.subVectors(at, origin);
     const dist = toCand.length();
     if (dist > range || dist < 1e-3) continue;
     const cosA = toCand.dot(aim) / dist;
@@ -89,7 +117,7 @@ export function findGrappleTarget(
     toCand.multiplyScalar(1 / dist);
     if (w.arena.raycast(origin, toCand, dist - profileOf(o).radius, w.broken)) continue;
     const angle = locked ? 0 : Math.acos(Math.min(1, cosA));
-    if (!best || angle < best.angle) best = { kind: 'bot', point: o.pos.clone(), bot: o.id, collider: -1, angle };
+    if (!best || angle < best.angle) best = { kind: 'bot', point: at.clone(), bot: o.id, collider: -1, angle };
   }
   if (best) return best;
 
@@ -101,7 +129,7 @@ export function findGrappleTarget(
     const cosA = toCand.dot(aim) / dist;
     if (cosA < cosCone) continue;
     toCand.multiplyScalar(1 / dist);
-    if (w.arena.raycast(origin, toCand, dist - 0.3, w.broken)) continue;
+    if (w.arena.raycast(origin, toCand, dist - ANCHOR_CLEARANCE, w.broken)) continue;
     const angle = Math.acos(Math.min(1, cosA));
     if (!best || angle < best.angle) best = { kind: 'anchor', point: a.clone(), bot: NO_BOT, collider: -1, angle };
   }
@@ -115,14 +143,18 @@ export function findGrappleTarget(
   return best;
 }
 
-/** Fires the hook. Returns false when the winch is stunned or cooling down. */
+/**
+ * Fires the hook. Returns false when the winch is stunned or cooling down. Called from World.step's control
+ * loop only: targeting reads rivals at their start-of-tick prevPos (see findGrappleTarget's `inStep`).
+ */
 export function fireGrapple(w: World, bot: Bot, aim: Vector3, lockTarget: number): boolean {
   const gs = bot.grapple;
   if (gs.winchStun > 0 || gs.cooldown > 0) return false;
   const counter = bot.counterTimer > 0;
+  // Fired from World.step's control loop: rivals are read where the tick began them (inStep).
   const target = counter
-    ? findGrappleTarget(w, bot, aim, bot.counterTarget, w.tuning.defense.counterSnapConeDeg)
-    : findGrappleTarget(w, bot, aim, lockTarget);
+    ? findGrappleTarget(w, bot, aim, bot.counterTarget, w.tuning.defense.counterSnapConeDeg, true)
+    : findGrappleTarget(w, bot, aim, lockTarget, w.tuning.grapple.snapConeDeg, true);
   gs.phase = 'flying';
   muzzle(bot, gs.hookPos);
   if (target) {
@@ -135,13 +167,45 @@ export function fireGrapple(w: World, bot: Bot, aim: Vector3, lockTarget: number
     gs.collider = -2;
     gs.point.copy(gs.hookPos).addScaledVector(aim, grappleRange(w, bot));
   }
+  gs.tautTime = 0;
   if (counter) bot.counterTimer = 0;
   w.emit({ type: 'grappleFire', bot: bot.id, targetBot: gs.targetBot, point: gs.point.clone() });
   return true;
 }
 
-const step = new Vector3();
+/**
+ * The hook sweep: the first solid a hook (or any straight stretch of cable) meets travelling `dist` metres
+ * from `from` along the unit vector `dir`, or null when the way is clear. Broken barriers let it through.
+ * A hit on `ignoreCollider` (the surface the hook is flying to) is arrival, not a block, so it counts as
+ * clear. One arena raycast; nothing is allocated here beyond the hit it returns.
+ */
+export function sweepHook(w: World, from: Vector3, dir: Vector3, dist: number, ignoreCollider = -1): RayHit | null {
+  if (!(dist > 1e-9)) return null;
+  const hit = w.arena.raycast(from, dir, dist, w.broken);
+  return hit && hit.collider.id !== ignoreCollider ? hit : null;
+}
 
+/**
+ * The latch-distance rule: the farthest the hook may be from the bot's muzzle and still latch. That is
+ * the grapple range, measured from the muzzle as targeting measures it, plus 1.2 radii for a rival (the
+ * direct-ray targeting accepts any rival whose 1.2× sphere the aim touches within range). Checked every
+ * tick of the flight and again on arrival; latch() then takes the real distance as the cable length, so
+ * a latch never pulls the bot in.
+ */
+export function latchReach(w: World, bot: Bot): number {
+  const t = bot.grapple.targetBot;
+  return grappleRange(w, bot) + (t !== NO_BOT ? BOT_SNAP_INFLATE * profileOf(w.bots[t]).radius : 0);
+}
+
+const step = new Vector3();
+const hookMuzzle = new Vector3();
+
+/**
+ * Moves a flying hook one tick (homing on a rival's current position) and sweeps that stretch against the
+ * arena. Metal in the way catches the hook there (a surface latch); anything else in the way is a miss.
+ * The sweep stops short of the target itself: a rival's body (the hook reaches its surface before anything
+ * inside it), the 0.3 m an anchor hangs off its pillar; the target surface's own collider is arrival.
+ */
 export function updateHookFlight(w: World, bot: Bot): void {
   const gs = bot.grapple;
   if (gs.phase !== 'flying') return;
@@ -152,15 +216,32 @@ export function updateHookFlight(w: World, bot: Bot): void {
   }
   step.subVectors(gs.point, gs.hookPos);
   const remaining = step.length();
-  const travel = w.tuning.grapple.hookSpeed * DT;
-  if (remaining > travel) {
-    gs.hookPos.addScaledVector(step, travel / remaining);
-    if (gs.hookPos.distanceTo(bot.pos) > grappleRange(w, bot) * 1.1) missGrapple(w, bot);
+  const travel = Math.min(w.tuning.grapple.hookSpeed * DT, remaining);
+  if (remaining > 1e-9) step.multiplyScalar(1 / remaining);
+  const short = target ? profileOf(target).radius : gs.collider === -1 ? ANCHOR_CLEARANCE : 0;
+  const hit = sweepHook(w, gs.hookPos, step, Math.min(travel, remaining - short), gs.collider);
+  if (hit) return hookStruck(w, bot, hit);
+  if (travel < remaining) {
+    gs.hookPos.addScaledVector(step, travel);
+    if (muzzle(bot, hookMuzzle).distanceTo(gs.hookPos) > latchReach(w, bot)) missGrapple(w, bot);
     return;
   }
   gs.hookPos.copy(gs.point);
   if (gs.collider === -2) return missGrapple(w, bot);
   if (target && target.invuln > 0) return missGrapple(w, bot);
+  if (muzzle(bot, hookMuzzle).distanceTo(gs.point) > latchReach(w, bot)) return missGrapple(w, bot);
+  latch(w, bot);
+}
+
+/** The hook met solid geometry on its way: metal catches it there (a surface latch), anything else is a miss. */
+function hookStruck(w: World, bot: Bot, hit: RayHit): void {
+  const gs = bot.grapple;
+  gs.hookPos.copy(hit.point);
+  if (!hit.collider.metallic) return missGrapple(w, bot);
+  gs.targetBot = NO_BOT;
+  gs.collider = hit.collider.id;
+  gs.point.copy(hit.point);
+  if (muzzle(bot, hookMuzzle).distanceTo(gs.point) > latchReach(w, bot)) return missGrapple(w, bot);
   latch(w, bot);
 }
 
@@ -179,13 +260,22 @@ const vt = new Vector3();
 const side = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
-/** Anchor position and velocity of the cable's far end. */
+/**
+ * The frozen-end velocity rule: how fast a bot at the end of a cable really moves. A bot in hit-stop is
+ * frozen in place, so 0, whatever velocity it stores for when the freeze ends (a parry recoil, its speed
+ * before the hit). A grinding bot is kinematic and really moves at its stored rail velocity, so that counts.
+ */
+export function cableEndVel(b: Bot, out: Vector3): Vector3 {
+  return b.hitstop > 0 ? out.set(0, 0, 0) : out.copy(b.vel);
+}
+
+/** Anchor position and velocity of the cable's far end (a frozen rival stands still: cableEndVel). */
 export function anchorOf(w: World, bot: Bot, outPos: Vector3, outVel?: Vector3): Bot | null {
   const gs = bot.grapple;
   if (gs.targetBot !== NO_BOT) {
     const t = w.bots[gs.targetBot];
     outPos.copy(t.pos);
-    outVel?.copy(t.vel);
+    if (outVel) cableEndVel(t, outVel);
     return t;
   }
   outPos.copy(gs.point);
@@ -200,10 +290,14 @@ export function latch(w: World, bot: Bot): void {
   const g = w.tuning.grapple;
   const gs = bot.grapple;
   gs.phase = 'latched';
+  gs.tautTime = 0;
+  bot.launched = false; // Swinging on a cable is control taken back: it ends a launch.
   anchorOf(w, bot, anchorPos, anchorVel);
   n.subVectors(bot.pos, anchorPos);
   const dist = n.length();
-  gs.length = Math.max(g.minLength, Math.min(dist, grappleRange(w, bot)));
+  // The real distance, not clamped to range: the hook only gets here within latchReach, and a cable
+  // shorter than the gap would yank the bot (or both bots) in by the difference in one tick.
+  gs.length = Math.max(g.minLength, dist);
   if (bot.rail.id >= 0) detachRail(w, bot);
 
   if (dist > 1e-3) {
@@ -243,7 +337,10 @@ export function releaseGrapple(w: World, bot: Bot, allowSlingshot = true): void 
     return;
   }
   const speed = bot.vel.length();
-  const slingshot = allowSlingshot && speed >= g.releaseBoostMinSpeed;
+  // A slingshot needs a real swing: fast enough, and the cable must have pulled for slingshotMinTaut.
+  // Otherwise tapping RT to latch and let go would be free, heat-free propulsion.
+  const slingshot =
+    allowSlingshot && speed >= g.releaseBoostMinSpeed && gs.tautTime >= g.slingshotMinTaut - TAUT_TIME_EPS;
   if (slingshot) {
     bot.vel.multiplyScalar((speed + g.releaseBoost) / speed);
     gs.slingshot = g.slingshotWindow;
@@ -275,7 +372,9 @@ export function applyReel(w: World, bot: Bot, reel: number): void {
   if (dist < 1e-3) return;
   n.multiplyScalar(1 / dist);
   if (reel < 0) {
-    gs.length = Math.min(grappleRange(w, bot), gs.length - g.reelOutSpeed * p.reelSpeedMult * reel * DT);
+    // Pay out up to the range, or up to the length it latched at if that was a little past it (no snap back).
+    const maxLength = Math.max(grappleRange(w, bot), gs.length);
+    gs.length = Math.min(maxLength, gs.length - g.reelOutSpeed * p.reelSpeedMult * reel * DT);
     return;
   }
   // Winch takes up slack instantly.
@@ -295,9 +394,14 @@ export function applyReel(w: World, bot: Bot, reel: number): void {
 }
 
 const otherPos = new Vector3();
+const otherVel = new Vector3();
 
-/** One XPBD pass over this bot's cable. Call after integration. */
-export function solveTether(w: World, bot: Bot): void {
+/**
+ * One XPBD pass over this bot's cable. Call after integration. World.step runs two passes a tick; the
+ * first passes `measureTaut`, so the cable's taut time (the slingshot gate) is counted exactly once per
+ * tick: when the cable is at full length and the bot is not frozen in hit-stop (its clock is stopped).
+ */
+export function solveTether(w: World, bot: Bot, measureTaut = false): void {
   const gs = bot.grapple;
   if (gs.phase !== 'latched') return;
   const other = gs.targetBot !== NO_BOT ? w.bots[gs.targetBot] : null;
@@ -305,6 +409,7 @@ export function solveTether(w: World, bot: Bot): void {
   else otherPos.copy(gs.point);
   n.subVectors(bot.pos, otherPos);
   const dist = n.length();
+  if (measureTaut && bot.hitstop <= 0 && dist >= gs.length - TAUT_TOLERANCE) gs.tautTime += DT;
   const C = dist - gs.length;
   if (C <= 0 || dist < 1e-6) return;
   n.multiplyScalar(1 / dist);
@@ -317,9 +422,10 @@ export function solveTether(w: World, bot: Bot): void {
   bot.pos.addScaledVector(n, wA * dLambda);
   if (other) other.pos.addScaledVector(n, -wB * dLambda);
 
-  // Inelastic cable: remove separating radial velocity.
-  vRel.copy(bot.vel);
-  if (other) vRel.sub(other.vel);
+  // Inelastic cable: remove separating radial velocity. Either end may be frozen in hit-stop, which
+  // counts as standing still (cableEndVel): its stored velocity must not yank the other end.
+  cableEndVel(bot, vRel);
+  if (other) vRel.sub(cableEndVel(other, otherVel));
   const vr = vRel.dot(n);
   if (vr > 0) {
     const j = vr / wSum;

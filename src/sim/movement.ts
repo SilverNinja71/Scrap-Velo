@@ -81,6 +81,7 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
     }
     bot.jetHeld = 0;
     bot.grounded = false;
+    bot.launched = false; // Self-propulsion ends a launch (sustained hover below does not).
   }
   if (intent.jet && thrustersOnline(bot) && !bot.grounded) {
     bot.jetHeld += DT;
@@ -98,6 +99,7 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
     addHeat(w, bot, m.dashHeat);
     bot.dashCooldown = m.dashCooldown;
     bot.grounded = false;
+    bot.launched = false;
     w.emit({ type: 'jet', bot: bot.id, kind: 'dash' });
   }
 
@@ -127,6 +129,7 @@ export function airBrakeDodge(w: World, bot: Bot, move: Vector3, moveAmt: number
   }
   bot.invuln = d.dodgeInvuln;
   bot.dodgeCooldown = d.dodgeCooldown;
+  bot.launched = false;
   addHeat(w, bot, d.dodgeHeat, false);
   w.emit({ type: 'dodge', bot: bot.id, dir });
   return true;

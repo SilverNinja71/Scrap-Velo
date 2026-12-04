@@ -32,7 +32,8 @@ export function scrapyardGreybox(): ArenaDef {
     });
     spawns.push({ pos: polar(30, a, 1.3), yaw: Math.atan2(Math.cos(a), Math.sin(a)) });
     if (i % 2 === 1) {
-      colliders.push({ shape: 'box', center: polar(31, a + 0.08, 1.5), half: [1.2, 1.5, 2.6], yaw: -a, tag: 'container' });
+      // Off to one side of the barge so the spawn at its centre stays clear (tests/greybox.test.ts).
+      colliders.push({ shape: 'box', center: polar(31, a + 0.16, 1.5), half: [1.2, 1.5, 2.6], yaw: -a, tag: 'container' });
     }
   }
 
@@ -56,10 +57,10 @@ export function scrapyardGreybox(): ArenaDef {
     colliders.push({ shape: 'box', center: polar(13, a, 15), half: [1.5, 1.5, 1.5], yaw: a * 0.7, tag: 'scrap' });
   }
 
-  // Forge vent grate on barge 2.
-  colliders.push({ shape: 'box', center: [0, 0.15, 30], half: [1.6, 0.15, 1.6], tag: 'forge-grate' });
-  // Coolant spout above barge 6.
-  colliders.push({ shape: 'box', center: [0, 22, -30], half: [3, 0.6, 1.5], tag: 'coolant-spout' });
+  // Forge vent grate on barge 2 and coolant spout above barge 6, both 5 m off the
+  // barge centre so spawns 2 and 6 stay out of the hazards (move each with its volume below).
+  colliders.push({ shape: 'box', center: [5, 0.15, 30], half: [1.6, 0.15, 1.6], tag: 'forge-grate' });
+  colliders.push({ shape: 'box', center: [-5, 22, -30], half: [3, 0.6, 1.5], tag: 'coolant-spout' });
 
   // Magnetic rail: feeder from barge 7 into 1.5 turns around the reactor.
   const rail: V3[] = [
@@ -77,8 +78,8 @@ export function scrapyardGreybox(): ArenaDef {
     colliders,
     anchors,
     hazards: [
-      { kind: 'forge', volume: { shape: 'cylinder', center: [0, 7.3, 30], radius: 2.2, halfHeight: 7 }, tag: 'forge' },
-      { kind: 'coolant', volume: { shape: 'box', center: [0, 10.5, -30], half: [2.5, 11, 1] }, tag: 'waterfall' },
+      { kind: 'forge', volume: { shape: 'cylinder', center: [5, 7.3, 30], radius: 2.2, halfHeight: 7 }, tag: 'forge' },
+      { kind: 'coolant', volume: { shape: 'box', center: [-5, 10.5, -30], half: [2.5, 11, 1] }, tag: 'waterfall' },
     ],
     rails: [{ points: rail, tag: 'reactor-spiral' }],
     spawns,
