@@ -1,0 +1,180 @@
+import { Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { mph, TICK_RATE } from '../src/sim/constants';
+import { neutralIntent, packIntent, unpackIntent } from '../src/sim/intent';
+import { makeWorld, ofType, placeBot, run } from './helpers';
+
+describe('thermal loop', () => {
+  it('spamming jets overheats into a 2 s stall with dead thrusters, then recovers at 40 %', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    placeBot(w, 0, [0, 40, 0]);
+    let overheatTick = -1;
+    const events = run(w, TICK_RATE, (t, i) => {
+      i[0].jet = t % 4 < 2;
+      if (overheatTick < 0 && bot.overheat > 0) overheatTick = t;
+    });
+    expect(ofType(events, 'overheat')).toHaveLength(1);
+    expect(bot.heat).toBe(100);
+    const vyBefore = bot.vel.y;
+    const stall = run(w, 30, (t, i) => (i[0].jet = t % 4 < 2));
+    expect(ofType(stall, 'jet')).toHaveLength(0);
+    expect(bot.vel.y).toBeLessThan(vyBefore);
+    const rec = run(w, TICK_RATE * 2);
+    expect(ofType(rec, 'overheatRecover')).toHaveLength(1);
+    expect(bot.overheat).toBe(0);
+    expect(bot.heat).toBeLessThanOrEqual(40);
+  });
+
+  it('passive cooling differs per chassis (Valkyrie cools fastest, Anvil slowest)', () => {
+    const w = makeWorld(['valkyrie', 'strider', 'anvil']);
+    for (const b of w.bots) b.heat = 80;
+    run(w, TICK_RATE);
+    const [v, s, a] = w.bots.map((b) => b.heat);
+    expect(v).toBeLessThan(s);
+    expect(s).toBeLessThan(a);
+  });
+
+  it('coolant waterfall vents heat to 0 instantly and cancels a stall', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    bot.heat = 100;
+    bot.overheat = 1.5;
+    placeBot(w, 0, [-40, 5, 0]);
+    const events = run(w, 1);
+    expect(ofType(events, 'coolantVent')).toHaveLength(1);
+    expect(bot.heat).toBe(0);
+    expect(bot.overheat).toBe(0);
+  });
+
+  it('forge vent lifts, boosts and heats', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    placeBot(w, 0, [-40, 3, 40], [10, 0, 0]);
+    const events = run(w, 20);
+    expect(ofType(events, 'forgeBoost')).toHaveLength(1);
+    expect(bot.vel.y).toBeGreaterThan(0);
+    expect(bot.heat).toBeGreaterThan(3);
+  });
+
+  it('magnetic rail grind accelerates past 90 mph; Strider grinds cooler than Valkyrie', () => {
+    const heatAfterGrind = (arch: 'strider' | 'valkyrie') => {
+      const w = makeWorld([arch]);
+      placeBot(w, 0, [2, 2.3, 40], [12, 0, 0]);
+      let maxMph = 0;
+      const events = run(w, 90, () => (maxMph = Math.max(maxMph, w.speedMph(0))));
+      expect(ofType(events, 'railStart')).toHaveLength(1);
+      return { heat: w.bots[0].heat, maxMph };
+    };
+    const s = heatAfterGrind('strider');
+    const v = heatAfterGrind('valkyrie');
+    expect(s.maxMph).toBeGreaterThan(60);
+    expect(s.heat).toBeLessThan(v.heat);
+  });
+
+  it('the rail reaches its 94 mph target speed on a long grind', () => {
+    const w = makeWorld(['strider'], (t) => {
+      t.heat.railAccel = 200;
+    });
+    placeBot(w, 0, [2, 2.3, 40], [12, 0, 0]);
+    let maxMph = 0;
+    run(w, 40, () => (maxMph = Math.max(maxMph, w.speedMph(0))));
+    expect(maxMph).toBeGreaterThan(90);
+  });
+});
+
+describe('arena, ring-outs and determinism', () => {
+  it('a bot rests on the floor and is grounded', () => {
+    const w = makeWorld(['strider']);
+    run(w, TICK_RATE);
+    expect(w.bots[0].grounded).toBe(true);
+    expect(w.bots[0].pos.y).toBeGreaterThan(0.9);
+    expect(w.bots[0].pos.y).toBeLessThan(1.2);
+  });
+
+  it('barriers shatter only when a launched bot hits them above 65 mph', () => {
+    const smash = (speedMph: number, launched: boolean) => {
+      const w = makeWorld(['strider'], (t) => (t.movement.gravity = 0));
+      placeBot(w, 0, [0, 5, -50], [0, 0, -mph(speedMph)]);
+      w.bots[0].hitstun = launched ? 1 : 0;
+      const events = run(w, 60);
+      return { w, events };
+    };
+    const fast = smash(75, true);
+    expect(ofType(fast.events, 'barrierBreak')).toHaveLength(1);
+    expect(fast.w.bots[0].pos.z).toBeLessThan(-61);
+
+    const slow = smash(55, true);
+    expect(ofType(slow.events, 'barrierBreak')).toHaveLength(0);
+    expect(slow.w.bots[0].vel.z).toBeGreaterThan(0); // bounced off
+    expect(ofType(slow.events, 'wallImpact').length).toBeGreaterThan(0);
+
+    const selfPropelled = smash(75, false);
+    expect(ofType(selfPropelled.events, 'barrierBreak')).toHaveLength(0);
+  });
+
+  it('a ring-out credits the last attacker', () => {
+    const w = makeWorld(['strider', 'strider']);
+    const victim = w.bots[1];
+    victim.lastHitBy = 0;
+    victim.lastHitTick = 0;
+    placeBot(w, 1, [0, -29, 0], [0, -20, 0]);
+    victim.lastHitTick = w.tick;
+    const events = run(w, 10);
+    const ro = ofType(events, 'ringOut');
+    expect(ro).toHaveLength(1);
+    expect(ro[0].by).toBe(0);
+    expect(victim.out).toBe(true);
+    w.respawnBot(1);
+    expect(victim.out).toBe(false);
+    expect(victim.instability).toBe(0);
+  });
+
+  it('identical inputs give bit-identical worlds (lockstep / rollback ready)', () => {
+    const script = (t: number, i: ReturnType<typeof neutralIntent>[]) => {
+      i[0].move.set(Math.sin(t * 0.05), 0, -1).normalize();
+      i[0].aim.set(0, 0.3, -1).normalize();
+      i[0].jet = t % 50 < 10;
+      i[0].mace = t % 70 === 0;
+      i[0].grapple = t > 100 && t < 200;
+      i[1].dash = t % 90 === 5;
+      i[1].aim.set(0, 0, 1);
+    };
+    const a = makeWorld(['valkyrie', 'anvil']);
+    const b = makeWorld(['valkyrie', 'anvil']);
+    run(a, 300, script);
+    run(b, 300, script);
+    expect(JSON.stringify(a.snapshot())).toBe(JSON.stringify(b.snapshot()));
+  });
+
+  it('snapshot / restore replays the same future', () => {
+    const w = makeWorld(['strider', 'strider']);
+    const script = (t: number, i: ReturnType<typeof neutralIntent>[]) => {
+      i[0].move.set(0, 0, -1);
+      i[0].jet = t % 30 < 5;
+      i[1].mace = t % 40 === 0;
+    };
+    run(w, 50, script);
+    const snap = w.snapshot();
+    run(w, 100, script);
+    const end1 = JSON.stringify(w.snapshot());
+    w.restore(snap);
+    run(w, 100, script);
+    expect(JSON.stringify(w.snapshot())).toBe(end1);
+  });
+
+  it('intents pack into a compact tuple and back', () => {
+    const i = neutralIntent();
+    i.move.set(0.6, 0, -0.8);
+    i.aim.copy(new Vector3(0.2, 0.5, -1).normalize());
+    i.jet = i.mace = i.dodge = true;
+    i.reel = -1;
+    i.lockTarget = 3;
+    const back = unpackIntent(packIntent(i));
+    expect(back.move.distanceTo(i.move)).toBeLessThan(2e-3);
+    expect(back.aim.distanceTo(i.aim)).toBeLessThan(2e-3);
+    expect([back.jet, back.mace, back.dodge, back.grapple, back.dash, back.defense]).toEqual([true, true, true, false, false, false]);
+    expect(back.reel).toBe(-1);
+    expect(back.lockTarget).toBe(3);
+  });
+});

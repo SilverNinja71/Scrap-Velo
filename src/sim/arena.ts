@@ -1,0 +1,238 @@
+import { Vector3 } from 'three';
+import {
+  makeBox,
+  makeCylinder,
+  raycastShape,
+  sphereContact,
+  sphereOverlaps,
+  type Contact,
+  type Shape,
+} from './collision';
+
+/**
+ * Arena data format. Layouts (Section 3.2) are authored as plain JSON-friendly
+ * objects in this shape; the simulation builds runtime colliders from them.
+ * Render meshes can be swapped for final art as long as the colliders keep
+ * matching the silhouettes.
+ */
+export type V3 = [number, number, number];
+
+export type VolumeDef =
+  | { shape: 'box'; center: V3; half: V3; yaw?: number }
+  | { shape: 'cylinder'; center: V3; radius: number; halfHeight: number };
+
+export type ColliderDef = VolumeDef & {
+  /** Grapple cables stick to metallic surfaces only. Default true. */
+  metallic?: boolean;
+  /** Destructible perimeter barrier. Breaks at `thresholdMph` (default from tuning). */
+  breakable?: boolean | { thresholdMph?: number };
+  /** Free-form label for art / mode scripts ("barge", "boom", "guardrail"...). */
+  tag?: string;
+};
+
+export interface HazardDef {
+  kind: 'forge' | 'coolant';
+  volume: VolumeDef;
+  tag?: string;
+}
+
+export interface RailDef {
+  points: V3[];
+  /** Optional per-rail override of the grind target speed. */
+  targetSpeedMph?: number;
+  tag?: string;
+}
+
+export interface SpawnDef {
+  pos: V3;
+  /** Facing in radians about +Y; 0 faces -Z. */
+  yaw: number;
+}
+
+export interface ArenaDef {
+  id: string;
+  name: string;
+  colliders: ColliderDef[];
+  /** Extra magnetic snap points (crane hooks, pylons) for assisted grapple aim. */
+  anchors: V3[];
+  hazards: HazardDef[];
+  rails: RailDef[];
+  spawns: SpawnDef[];
+  center: V3;
+  /** Falling below this height is a ring-out. */
+  killY: number;
+  /** Flying above this height is a ring-out. */
+  ceilingY: number;
+  /** Horizontal distance from `center` beyond which a bot is rung out. */
+  blastRadius: number;
+}
+
+const v3 = (a: V3) => new Vector3(a[0], a[1], a[2]);
+
+function buildShape(def: VolumeDef): Shape {
+  return def.shape === 'box'
+    ? makeBox(v3(def.center), v3(def.half), def.yaw ?? 0)
+    : makeCylinder(v3(def.center), def.radius, def.halfHeight);
+}
+
+export interface Collider {
+  id: number;
+  shape: Shape;
+  metallic: boolean;
+  breakable: boolean;
+  /** NaN = use tuning default. */
+  breakMph: number;
+  tag: string;
+}
+
+export interface Hazard {
+  id: number;
+  kind: 'forge' | 'coolant';
+  shape: Shape;
+}
+
+export interface RailPoint {
+  point: Vector3;
+  tangent: Vector3;
+  s: number;
+  dist: number;
+}
+
+export class Rail {
+  readonly points: Vector3[];
+  readonly cumulative: number[];
+  readonly length: number;
+  readonly targetSpeedMph: number;
+
+  constructor(
+    readonly id: number,
+    def: RailDef,
+  ) {
+    this.points = def.points.map(v3);
+    this.cumulative = [0];
+    for (let i = 1; i < this.points.length; i++) {
+      this.cumulative.push(this.cumulative[i - 1] + this.points[i].distanceTo(this.points[i - 1]));
+    }
+    this.length = this.cumulative[this.cumulative.length - 1];
+    this.targetSpeedMph = def.targetSpeedMph ?? NaN;
+  }
+
+  private segmentAt(s: number): number {
+    const c = this.cumulative;
+    let i = 0;
+    while (i < c.length - 2 && c[i + 1] < s) i++;
+    return i;
+  }
+
+  pointAt(s: number, out: Vector3): Vector3 {
+    const cs = Math.max(0, Math.min(this.length, s));
+    const i = this.segmentAt(cs);
+    const segLen = this.cumulative[i + 1] - this.cumulative[i];
+    const t = segLen > 0 ? (cs - this.cumulative[i]) / segLen : 0;
+    return out.lerpVectors(this.points[i], this.points[i + 1], t);
+  }
+
+  tangentAt(s: number, out: Vector3): Vector3 {
+    const i = this.segmentAt(Math.max(0, Math.min(this.length, s)));
+    return out.subVectors(this.points[i + 1], this.points[i]).normalize();
+  }
+
+  closest(p: Vector3): RailPoint {
+    let best: RailPoint | null = null;
+    const seg = new Vector3();
+    const q = new Vector3();
+    for (let i = 0; i < this.points.length - 1; i++) {
+      const a = this.points[i];
+      seg.subVectors(this.points[i + 1], a);
+      const len2 = seg.lengthSq();
+      const t = len2 > 0 ? Math.max(0, Math.min(1, q.subVectors(p, a).dot(seg) / len2)) : 0;
+      q.copy(a).addScaledVector(seg, t);
+      const dist = q.distanceTo(p);
+      if (!best || dist < best.dist) {
+        best = {
+          point: q.clone(),
+          tangent: seg.clone().normalize(),
+          s: this.cumulative[i] + Math.sqrt(len2) * t,
+          dist,
+        };
+      }
+    }
+    return best!;
+  }
+}
+
+export interface RayHit {
+  t: number;
+  point: Vector3;
+  normal: Vector3;
+  collider: Collider;
+}
+
+/** Runtime arena. Broken-barrier flags live in World state so they snapshot with it. */
+export class Arena {
+  readonly colliders: Collider[];
+  readonly anchors: Vector3[];
+  readonly hazards: Hazard[];
+  readonly rails: Rail[];
+  readonly spawns: { pos: Vector3; yaw: number }[];
+  readonly center: Vector3;
+  readonly killY: number;
+  readonly ceilingY: number;
+  readonly blastRadius: number;
+
+  constructor(readonly def: ArenaDef) {
+    this.colliders = def.colliders.map((c, id) => ({
+      id,
+      shape: buildShape(c),
+      metallic: c.metallic ?? true,
+      breakable: !!c.breakable,
+      breakMph: typeof c.breakable === 'object' && c.breakable.thresholdMph !== undefined ? c.breakable.thresholdMph : NaN,
+      tag: c.tag ?? '',
+    }));
+    this.anchors = def.anchors.map(v3);
+    this.hazards = def.hazards.map((h, id) => ({ id, kind: h.kind, shape: buildShape(h.volume) }));
+    this.rails = def.rails.map((r, id) => new Rail(id, r));
+    this.spawns = def.spawns.map((s) => ({ pos: v3(s.pos), yaw: s.yaw }));
+    this.center = v3(def.center);
+    this.killY = def.killY;
+    this.ceilingY = def.ceilingY;
+    this.blastRadius = def.blastRadius;
+  }
+
+  /** Closest hit along a ray, skipping broken barriers. `dir` must be unit length. */
+  raycast(origin: Vector3, dir: Vector3, maxDist: number, broken: readonly boolean[]): RayHit | null {
+    let best: RayHit | null = null;
+    let bestT = maxDist;
+    for (const c of this.colliders) {
+      if (broken[c.id]) continue;
+      const r = raycastShape(c.shape, origin, dir, bestT);
+      if (r && r.t <= bestT) {
+        bestT = r.t;
+        best = { t: r.t, normal: r.normal, point: origin.clone().addScaledVector(dir, r.t), collider: c };
+      }
+    }
+    return best;
+  }
+
+  /** All solid contacts for a sphere. */
+  contacts(p: Vector3, r: number, broken: readonly boolean[], out: { collider: Collider; contact: Contact }[]): number {
+    out.length = 0;
+    for (const c of this.colliders) {
+      if (broken[c.id]) continue;
+      const ct = sphereContact(c.shape, p, r);
+      if (ct) out.push({ collider: c, contact: ct });
+    }
+    return out.length;
+  }
+
+  hazardsTouching(p: Vector3, r: number, out: Hazard[]): Hazard[] {
+    out.length = 0;
+    for (const h of this.hazards) if (sphereOverlaps(h.shape, p, r)) out.push(h);
+    return out;
+  }
+
+  isOutOfBounds(p: Vector3): boolean {
+    if (p.y < this.killY || p.y > this.ceilingY) return true;
+    return Math.hypot(p.x - this.center.x, p.z - this.center.z) > this.blastRadius;
+  }
+}

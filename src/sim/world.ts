@@ -1,0 +1,348 @@
+import { Vector3 } from 'three';
+import { Arena, type ArenaDef, type Collider } from './arena';
+import type { ArchetypeId } from './archetypes';
+import { cloneValue, createBot, profileOf, type Bot } from './bot';
+import { DT, NO_BOT, TICK_RATE, toMph } from './constants';
+import type { Contact } from './collision';
+import { pressDefense, resolveMaceContacts, ringOutCredit, updateParry } from './combat';
+import type { SimEvent, SimEventOf, SimEventType } from './events';
+import {
+  applyReel,
+  findGrappleTarget,
+  fireGrapple,
+  releaseGrapple,
+  solveTether,
+  updateHookFlight,
+  type GrappleTarget,
+} from './grapple';
+import { applyHazards, tryAttachRail, updateHeat, updateRail } from './heat';
+import { copyIntent, neutralIntent, type BotIntent } from './intent';
+import { resetMace, updateMaceHead, updateMaceInput } from './mace';
+import { applyControl, integrate } from './movement';
+import { defaultTuning, type Tuning } from './tuning';
+
+/** Everything needed to rewind the simulation (rollback, reconciliation, replays). */
+export interface WorldSnapshot {
+  tick: number;
+  bots: Bot[];
+  broken: boolean[];
+}
+
+type Listener = (e: SimEvent) => void;
+
+const NEUTRAL = neutralIntent();
+
+/**
+ * The deterministic, render-free simulation. Call `step(intents)` exactly
+ * TICK_RATE times per second; intents are indexed by bot id. Nothing here
+ * touches the DOM, so it runs headless in tests, in AI rollouts and on a
+ * server.
+ */
+export class World {
+  readonly arena: Arena;
+  readonly tickRate = TICK_RATE;
+  tuning: Tuning;
+  bots: Bot[] = [];
+  /** Per-collider destroyed flag for destructible barriers. */
+  broken: boolean[];
+  tick = 0;
+  /** Events raised during the most recent step. */
+  readonly events: SimEvent[] = [];
+  private listeners: Listener[] = [];
+
+  constructor(arenaDef: ArenaDef, tuning: Tuning = defaultTuning()) {
+    this.arena = new Arena(arenaDef);
+    this.tuning = tuning;
+    this.broken = this.arena.colliders.map(() => false);
+  }
+
+  // ---------------------------------------------------------------- setup
+
+  addBot(archetype: ArchetypeId, spawnIndex = this.bots.length, team?: number): Bot {
+    const bot = createBot(this.bots.length, archetype, team);
+    this.bots.push(bot);
+    this.respawnBot(bot.id, spawnIndex);
+    return bot;
+  }
+
+  /** Puts a bot back in play. Game modes decide when; the sandbox does it on ring-out. */
+  respawnBot(id: number, spawnIndex = id, resetInstability = true): void {
+    const bot = this.bots[id];
+    const spawn = this.arena.spawns[spawnIndex % this.arena.spawns.length];
+    this.cutCablesTo(bot);
+    bot.pos.copy(spawn.pos);
+    bot.prevPos.copy(spawn.pos);
+    bot.vel.set(0, 0, 0);
+    bot.yaw = spawn.yaw;
+    bot.out = false;
+    bot.grounded = false;
+    bot.heat = 0;
+    bot.overheat = 0;
+    if (resetInstability) bot.instability = 0;
+    bot.hitstop = 0;
+    bot.hasPendingLaunch = false;
+    bot.hitstun = 0;
+    bot.invuln = 0;
+    bot.parryTimer = 0;
+    bot.parryCooldown = 0;
+    bot.counterTimer = 0;
+    bot.grapple.phase = 'none';
+    bot.grapple.targetBot = NO_BOT;
+    bot.grapple.winchStun = 0;
+    bot.grapple.cooldown = 0;
+    bot.grapple.slingshot = 0;
+    bot.rail.id = -1;
+    bot.lastHitBy = NO_BOT;
+    bot.lastHitTick = -1;
+    copyIntent(NEUTRAL, bot.prevIntent);
+    resetMace(bot);
+  }
+
+  setArchetype(id: number, archetype: ArchetypeId): void {
+    this.bots[id].archetype = archetype;
+    resetMace(this.bots[id]);
+  }
+
+  // ---------------------------------------------------------------- events
+
+  on(listener: Listener): () => void {
+    this.listeners.push(listener);
+    return () => {
+      this.listeners = this.listeners.filter((l) => l !== listener);
+    };
+  }
+
+  onType<T extends SimEventType>(type: T, fn: (e: SimEventOf<T>) => void): () => void {
+    return this.on((e) => {
+      if (e.type === type) fn(e as SimEventOf<T>);
+    });
+  }
+
+  emit(e: SimEvent): void {
+    this.events.push(e);
+    for (const l of this.listeners) l(e);
+  }
+
+  // ---------------------------------------------------------------- queries
+
+  raycast(origin: Vector3, dir: Vector3, maxDist: number) {
+    return this.arena.raycast(origin, dir, maxDist, this.broken);
+  }
+
+  /** What the grapple would latch onto (HUD reticle, AI). */
+  grappleTarget(botId: number, aim: Vector3, lockTarget = NO_BOT): GrappleTarget | null {
+    const bot = this.bots[botId];
+    if (bot.out) return null;
+    if (bot.counterTimer > 0) {
+      return findGrappleTarget(this, bot, aim, bot.counterTarget, this.tuning.defense.counterSnapConeDeg);
+    }
+    return findGrappleTarget(this, bot, aim, lockTarget);
+  }
+
+  speedMph(botId: number): number {
+    return toMph(this.bots[botId].vel.length());
+  }
+
+  // ---------------------------------------------------------------- snapshot
+
+  snapshot(): WorldSnapshot {
+    return { tick: this.tick, bots: cloneValue(this.bots), broken: [...this.broken] };
+  }
+
+  restore(s: WorldSnapshot): void {
+    this.tick = s.tick;
+    this.bots = cloneValue(s.bots);
+    this.broken = [...s.broken];
+  }
+
+  // ---------------------------------------------------------------- step
+
+  step(intents: readonly (BotIntent | undefined)[]): void {
+    this.tick++;
+    this.events.length = 0;
+    const bots = this.bots;
+
+    for (const bot of bots) {
+      if (bot.out) continue;
+      bot.prevPos.copy(bot.pos);
+      this.controlBot(bot, intents[bot.id] ?? NEUTRAL);
+    }
+
+    for (const bot of bots) if (!bot.out) updateHookFlight(this, bot);
+    for (const bot of bots) if (!bot.out) solveTether(this, bot);
+    for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
+    this.collideBots();
+    for (const bot of bots) if (!bot.out) solveTether(this, bot);
+
+    for (const bot of bots) {
+      if (bot.out || bot.hitstop > 0) continue;
+      applyHazards(this, bot);
+      if (!bot.grounded) tryAttachRail(this, bot);
+      updateMaceHead(this, bot, bot.prevIntent.mace);
+    }
+    resolveMaceContacts(this);
+    for (const bot of bots) if (!bot.out) this.checkRingOut(bot);
+  }
+
+  private controlBot(bot: Bot, intent: BotIntent): void {
+    if (bot.hitstop > 0) {
+      bot.hitstop -= DT;
+      if (bot.hitstop > 0) return; // Frozen; prevIntent untouched so presses buffer.
+      bot.hitstop = 0;
+      if (bot.hasPendingLaunch) {
+        bot.vel.copy(bot.pendingLaunch);
+        bot.hasPendingLaunch = false;
+        bot.grounded = false;
+      }
+    }
+    const prev = bot.prevIntent;
+    const pressed = (k: 'jet' | 'dash' | 'grapple' | 'mace' | 'defense' | 'dodge') => intent[k] && !prev[k];
+    const released = (k: 'grapple' | 'mace') => !intent[k] && prev[k];
+
+    this.tickTimers(bot);
+    updateHeat(this, bot);
+
+    // Defence: EMP Cable-Snap / Magnetic Pulse Parry.
+    if (pressed('defense')) pressDefense(this, bot);
+    updateParry(this, bot, intent.defense, DT);
+
+    // Grapple.
+    if (pressed('grapple') && bot.grapple.phase === 'none') fireGrapple(this, bot, intent.aim, intent.lockTarget);
+    else if (released('grapple')) releaseGrapple(this, bot);
+    applyReel(this, bot, Math.max(-1, Math.min(1, intent.reel)));
+
+    // Mace.
+    updateMaceInput(this, bot, intent, pressed('mace'), released('mace'));
+
+    // Movement.
+    if (bot.rail.id >= 0) {
+      updateRail(this, bot, pressed('jet'));
+      if (pressed('dodge')) applyControl(this, bot, intent, { jet: false, dash: false, dodge: true });
+    } else {
+      applyControl(this, bot, intent, { jet: pressed('jet'), dash: pressed('dash'), dodge: pressed('dodge') });
+      integrate(this, bot);
+    }
+    copyIntent(intent, prev);
+  }
+
+  private tickTimers(bot: Bot): void {
+    const dec = (v: number) => (v > 0 ? Math.max(0, v - DT) : 0);
+    bot.hitstun = dec(bot.hitstun);
+    bot.invuln = dec(bot.invuln);
+    bot.dashCooldown = dec(bot.dashCooldown);
+    bot.dodgeCooldown = dec(bot.dodgeCooldown);
+    bot.parryCooldown = dec(bot.parryCooldown);
+    bot.empCooldown = dec(bot.empCooldown);
+    bot.counterTimer = dec(bot.counterTimer);
+    bot.grapple.cooldown = dec(bot.grapple.cooldown);
+    bot.grapple.winchStun = dec(bot.grapple.winchStun);
+    bot.grapple.slingshot = dec(bot.grapple.slingshot);
+    bot.rail.reattach = dec(bot.rail.reattach);
+  }
+
+  private contactsTmp: { collider: Collider; contact: Contact }[] = [];
+
+  private collideArena(bot: Bot): void {
+    const a = this.tuning.arena;
+    const c = this.tuning.combat;
+    const r = profileOf(bot).radius;
+    let grounded = false;
+    let impactReported = false;
+    for (let iter = 0; iter < 3; iter++) {
+      if (this.arena.contacts(bot.pos, r, this.broken, this.contactsTmp) === 0) break;
+      for (const { collider, contact } of this.contactsTmp) {
+        if (this.broken[collider.id]) continue;
+        const nrm = contact.normal;
+        const vn = bot.vel.dot(nrm);
+        const intoMph = toMph(-vn);
+        const threshold = Number.isNaN(collider.breakMph) ? a.barrierBreakMph : collider.breakMph;
+        if (collider.breakable && intoMph >= threshold && (!a.barrierRequiresLaunch || bot.hitstun > 0)) {
+          this.broken[collider.id] = true;
+          bot.vel.multiplyScalar(a.barrierSpeedKept);
+          this.emit({
+            type: 'barrierBreak',
+            barrier: collider.id,
+            bot: bot.id,
+            point: contact.point.clone(),
+            normal: nrm.clone(),
+            speedMph: intoMph,
+          });
+          this.releaseCablesOnCollider(collider.id);
+          continue;
+        }
+        bot.pos.addScaledVector(nrm, contact.depth);
+        if (vn < 0) {
+          const bounce = bot.hitstun > 0 && -vn > c.wallBounceMinSpeed;
+          bot.vel.addScaledVector(nrm, -vn * (bounce ? 1 + c.wallBounceRestitution : 1));
+          if (!impactReported && (bounce || intoMph > 25)) {
+            impactReported = true;
+            this.emit({ type: 'wallImpact', bot: bot.id, point: contact.point.clone(), normal: nrm.clone(), speedMph: intoMph });
+          }
+        }
+        if (nrm.y > 0.6) {
+          grounded = true;
+          bot.groundNormal.copy(nrm);
+        }
+      }
+    }
+    bot.grounded = grounded;
+  }
+
+  private releaseCablesOnCollider(colliderId: number): void {
+    for (const b of this.bots) {
+      if (b.grapple.phase !== 'none' && b.grapple.collider === colliderId) releaseGrapple(this, b, false);
+    }
+  }
+
+  private collideBots(): void {
+    const bots = this.bots;
+    const e = this.tuning.combat.bodyRestitution;
+    const n = new Vector3();
+    for (let i = 0; i < bots.length; i++) {
+      const A = bots[i];
+      if (A.out) continue;
+      for (let j = i + 1; j < bots.length; j++) {
+        const B = bots[j];
+        if (B.out) continue;
+        n.subVectors(B.pos, A.pos);
+        const minD = profileOf(A).radius + profileOf(B).radius;
+        const d2 = n.lengthSq();
+        if (d2 >= minD * minD) continue;
+        const d = Math.sqrt(d2);
+        if (d > 1e-6) n.multiplyScalar(1 / d);
+        else n.set(1, 0, 0);
+        const wA = A.hitstop > 0 ? 0 : 1 / profileOf(A).mass;
+        const wB = B.hitstop > 0 ? 0 : 1 / profileOf(B).mass;
+        const wS = wA + wB;
+        if (wS <= 0) continue;
+        const push = (minD - d) / wS;
+        A.pos.addScaledVector(n, -push * wA);
+        B.pos.addScaledVector(n, push * wB);
+        const vRel = B.vel.dot(n) - A.vel.dot(n);
+        if (vRel < 0) {
+          const j = (-(1 + e) * vRel) / wS;
+          A.vel.addScaledVector(n, -j * wA);
+          B.vel.addScaledVector(n, j * wB);
+        }
+      }
+    }
+  }
+
+  private cutCablesTo(bot: Bot): void {
+    for (const o of this.bots) {
+      if (o.id !== bot.id && o.grapple.phase !== 'none' && o.grapple.targetBot === bot.id) {
+        releaseGrapple(this, o, false);
+      }
+    }
+  }
+
+  private checkRingOut(bot: Bot): void {
+    if (!this.arena.isOutOfBounds(bot.pos)) return;
+    const by = ringOutCredit(this, bot);
+    bot.out = true;
+    if (bot.grapple.phase !== 'none') releaseGrapple(this, bot, false);
+    if (bot.rail.id >= 0) bot.rail.id = -1;
+    this.cutCablesTo(bot);
+    this.emit({ type: 'ringOut', bot: bot.id, by, point: bot.pos.clone(), speedMph: toMph(bot.vel.length()) });
+  }
+}
