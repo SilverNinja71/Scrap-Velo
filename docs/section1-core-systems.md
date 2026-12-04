@@ -161,11 +161,13 @@ Strider hitting Strider with an uncharged swing. Impact speed here is the scored
 | Air-Brake Dodge | 25% flat |
 | Forge vent | 45%/s, +55 m/s² lift, horizontal boost up to 103 mph |
 | Magnetic rail grind | 40%/s × rail mult; accelerates to 94 mph |
-| Coolant waterfall | Instantly to 0%, and cancels an overheat stall |
+| Coolant waterfall | Instantly to 0%, and cancels an overheat stall. Heat made inside is vented every tick; `coolantVent` fires on entry, on a cancelled stall, then once per 25% vented |
 
 Passive cooling (the per-chassis rate below) pauses for 0.35 s after any heat gain, so hovering and grinding build heat steadily: about 3.5 s of continuous hover overheats a Strider.
 
-At 100% the bot **stalls for 2 s**: no jets, dash or dodge, and only 30% air steering. It then recovers at 40% heat. The grapple still works, since the winch is not a thruster, so a skilled player can swing to safety.
+At 100% the bot **stalls for 2 s**: no jets, dash or dodge, and only 30% air steering. It then recovers at 40% heat. The grapple still works, since the winch is not a thruster, so a skilled player can swing to safety. Rails do not catch a stalled bot.
+
+**Rails** catch an airborne bot within 2.5 m + its radius that moves along them at 5 m/s or more (not while it is launched or tethered). Jump (A) dismounts with +10 m/s up and 6 m/s along the stick, and the Air-Brake Dodge leaves the rail and sidesteps as usual. After any exit, that rail cannot catch the bot again until it lands, latches its grapple or gets 0.5 m beyond snap reach of it; other rails can catch it after 0.5 s.
 
 | Chassis | Mass | Radius | Top ground speed | Heat gain | Cooling | Knockback taken | Mace (length / head) | Swing | Hits for | Hit-stop |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -208,7 +210,7 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
 - **Arenas** are plain data (`ArenaDef` in `src/sim/arena.ts`):
   - Colliders are boxes (with yaw) or vertical cylinders, with `metallic`, `breakable` (with optional `thresholdMph`) and a free-form `tag`.
   - The rest of the def holds `anchors`, `hazards` (forge / coolant volumes), `rails` (polylines), `spawns`, `killY`, `ceilingY` and `blastRadius`.
-  - `src/arenas/scrapyardGreybox.ts` is the reference layout.
+  - `src/arenas/scrapyardGreybox.ts` is the reference layout. `tests/greybox.test.ts` checks that no spawn touches a hazard or collider; copy it for new layouts.
   - Final meshes can replace `ArenaView` as long as colliders match the silhouettes.
 - **Bots**: `BotView` is a procedural placeholder.
   - Swap in Blender meshes and keep the hooks: `instability` stage thresholds (50 / 100 / 150), `heat` and `overheat` for thruster colour, `parryTimer`, `invuln`, `mace.pos` / `mace.phase` / `mace.charge`, `grapple.phase` / `point` / `hookPos`.

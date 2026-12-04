@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { profileOf, type Bot } from './bot';
 import { DT, mph, toMph } from './constants';
-import type { Hazard } from './arena';
+import type { Hazard, RailPoint } from './arena';
 import type { World } from './world';
 
 /**
@@ -46,12 +46,23 @@ export function updateHeat(w: World, bot: Bot): void {
   bot.heat = Math.max(0, bot.heat - profileOf(bot).coolRate * DT);
 }
 
+/**
+ * Coolant, every tick the bot touches it: vents all heat and cancels any stall.
+ * Each `coolantVent` event is a VFX burst and a hiss, so it is raised only on
+ * entry (if there was anything to vent), when a stall is cancelled, and inside
+ * once `coolantVentStep` % has been vented since the last one. Jetting in a
+ * waterfall would otherwise raise one per tick. Call before `inCoolant` updates.
+ */
 export function ventHeat(w: World, bot: Bot): void {
-  const vented = bot.heat;
-  const wasStalled = bot.overheat > 0;
+  const stalled = bot.overheat > 0;
+  bot.coolantVented += bot.heat;
   bot.heat = 0;
   bot.overheat = 0;
-  if (vented > 0 || wasStalled) w.emit({ type: 'coolantVent', bot: bot.id, heatVented: vented });
+  const entering = !bot.inCoolant;
+  if (stalled || (entering ? bot.coolantVented > 0 : bot.coolantVented >= w.tuning.heat.coolantVentStep)) {
+    w.emit({ type: 'coolantVent', bot: bot.id, heatVented: bot.coolantVented });
+    bot.coolantVented = 0;
+  }
 }
 
 const touching: Hazard[] = [];
@@ -69,9 +80,8 @@ export function applyHazards(w: World, bot: Bot): void {
     else coolant = true;
   }
 
-  if (coolant) {
-    if (!bot.inCoolant || bot.heat > 0 || bot.overheat > 0) ventHeat(w, bot);
-  }
+  if (coolant) ventHeat(w, bot);
+  else bot.coolantVented = 0;
   bot.inCoolant = coolant;
 
   if (forge) {
@@ -89,14 +99,36 @@ export function applyHazards(w: World, bot: Bot): void {
 
 const railPoint = new Vector3();
 const railTan = new Vector3();
+const jumpSide = new Vector3();
+const near: RailPoint = { point: new Vector3(), tangent: new Vector3(), s: 0, dist: 0 };
 
-/** Tries to snap an airborne bot onto a nearby magnetic rail. */
+/** How far past its snap reach a bot must get from the rail it left before the lock lifts (hysteresis). */
+const RAIL_LOCK_MARGIN = 0.5;
+
+/**
+ * Called once per tick, after collisions, for every bot in play. Snaps an
+ * airborne bot onto a nearby magnetic rail. Leaving a rail is final: the rail
+ * just left (`rail.lastId`) cannot catch the bot again until it lands,
+ * latches its grapple or gets clear of that rail. Other rails only wait out
+ * `railReattachDelay`.
+ */
 export function tryAttachRail(w: World, bot: Bot): void {
-  if (bot.rail.id >= 0 || bot.rail.reattach > 0 || bot.grapple.phase === 'latched' || bot.hitstun > 0) return;
   const t = w.tuning.heat;
   const r = profileOf(bot).radius;
+  const rs = bot.rail;
+  if (
+    rs.lastId >= 0 &&
+    (bot.grounded ||
+      bot.grapple.phase === 'latched' ||
+      w.arena.rails[rs.lastId].closest(bot.pos, near).dist > t.railSnapRadius + r + RAIL_LOCK_MARGIN)
+  ) {
+    rs.lastId = -1;
+  }
+  // A stalled bot is never caught: the stall is meant to leave it open to an easy ring-out.
+  if (bot.grounded || rs.id >= 0 || rs.reattach > 0 || bot.overheat > 0 || bot.grapple.phase === 'latched' || bot.hitstun > 0) return;
   for (const rail of w.arena.rails) {
-    const c = rail.closest(bot.pos);
+    if (rail.id === rs.lastId) continue;
+    const c = rail.closest(bot.pos, near);
     if (c.dist > t.railSnapRadius + r) continue;
     const along = bot.vel.dot(c.tangent);
     if (Math.abs(along) < t.railMinEntrySpeed) continue;
@@ -110,8 +142,8 @@ export function tryAttachRail(w: World, bot: Bot): void {
   }
 }
 
-/** Grinding: replaces integration while attached. */
-export function updateRail(w: World, bot: Bot, jumpPressed: boolean): void {
+/** Grinding: replaces integration while attached. The stick (`move`) only steers a jump-off. */
+export function updateRail(w: World, bot: Bot, jumpPressed: boolean, move: Vector3): void {
   const rail = w.arena.rails[bot.rail.id];
   const t = w.tuning.heat;
   const p = profileOf(bot);
@@ -130,14 +162,22 @@ export function updateRail(w: World, bot: Bot, jumpPressed: boolean): void {
   bot.pos.y += p.radius + 0.2;
   bot.vel.copy(railTan).multiplyScalar(bot.rail.speed);
   if (ended || jumpPressed || bot.overheat > 0) {
-    if (jumpPressed) bot.vel.y += t.railJumpOff;
+    if (jumpPressed) {
+      bot.vel.y += t.railJumpOff;
+      // A jump is a dismount, so let the stick push it off to the side (scaled like a jet burst).
+      jumpSide.set(move.x, 0, move.z);
+      const amt = jumpSide.length();
+      if (amt > 0.05) bot.vel.addScaledVector(jumpSide, t.railJumpSide / Math.max(1, amt));
+    }
     detachRail(w, bot);
   }
 }
 
+/** Every way off a rail (jump, dodge, rail end, overheat, knock-off) comes here and locks that rail. */
 export function detachRail(w: World, bot: Bot): void {
   if (bot.rail.id < 0) return;
   w.emit({ type: 'railEnd', bot: bot.id, rail: bot.rail.id, speedMph: toMph(bot.vel.length()) });
+  bot.rail.lastId = bot.rail.id;
   bot.rail.id = -1;
   bot.rail.reattach = w.tuning.heat.railReattachDelay;
 }

@@ -133,12 +133,20 @@ export interface Tuning {
     forgeBoost: number;
     forgeSpeedCap: number;
     forgeHeatPerSec: number;
+    /**
+     * Coolant vents heat every tick, but while a bot stays inside it raises
+     * `coolantVent` (a VFX burst and a hiss) only each time this much heat (%)
+     * has been vented. Entry and a cancelled stall always raise it.
+     */
+    coolantVentStep: number;
     railSnapRadius: number;
     railTargetSpeed: number;
     railAccel: number;
     railHeatPerSec: number;
     railMinEntrySpeed: number;
     railJumpOff: number;
+    /** Push (m/s) along the stick on a rail jump: the stick is otherwise ignored while grinding. */
+    railJumpSide: number;
     railReattachDelay: number;
   };
   arena: {
@@ -251,12 +259,14 @@ export function defaultTuning(): Tuning {
       forgeBoost: 20,
       forgeSpeedCap: 46,
       forgeHeatPerSec: 45,
+      coolantVentStep: 25,
       railSnapRadius: 2.5,
       railTargetSpeed: 42,
       railAccel: 25,
       railHeatPerSec: 40,
       railMinEntrySpeed: 5,
       railJumpOff: 10,
+      railJumpSide: 6,
       railReattachDelay: 0.5,
     },
     arena: {

@@ -22,7 +22,7 @@ import {
   updateHookFlight,
   type GrappleTarget,
 } from './grapple';
-import { applyHazards, tryAttachRail, updateHeat, updateRail } from './heat';
+import { applyHazards, detachRail, thrustersOnline, tryAttachRail, updateHeat, updateRail } from './heat';
 import { copyIntent, neutralIntent, type BotIntent } from './intent';
 import { resetMace, updateMaceHead, updateMaceInput } from './mace';
 import { applyControl, integrate } from './movement';
@@ -194,7 +194,7 @@ export class World {
     for (const bot of bots) {
       if (bot.out || bot.hitstop > 0) continue;
       applyHazards(this, bot);
-      if (!bot.grounded) tryAttachRail(this, bot);
+      tryAttachRail(this, bot); // grounded bots too: landing lifts the lock on the rail last left
       if (bot.rail.id >= 0) bot.launched = false; // Catching a rail ends a launch.
       updateMaceHead(this, bot, bot.prevIntent.mace);
     }
@@ -246,10 +246,11 @@ export class World {
     // Mace.
     updateMaceInput(this, bot, intent, pressed('mace'), released('mace'));
 
-    // Movement.
+    // Movement. A dodge that will really fire leaves the rail first (vel still holds the
+    // grind velocity), so its brake and sidestep are integrated like anywhere else.
+    if (bot.rail.id >= 0 && pressed('dodge') && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) detachRail(this, bot);
     if (bot.rail.id >= 0) {
-      updateRail(this, bot, pressed('jet'));
-      if (pressed('dodge')) applyControl(this, bot, intent, { jet: false, dash: false, dodge: true });
+      updateRail(this, bot, pressed('jet'), intent.move);
     } else {
       applyControl(this, bot, intent, { jet: pressed('jet'), dash: pressed('dash'), dodge: pressed('dodge') });
       integrate(this, bot);

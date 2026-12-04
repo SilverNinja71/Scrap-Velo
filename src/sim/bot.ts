@@ -64,6 +64,11 @@ export interface RailState {
   s: number;
   speed: number;
   reattach: number;
+  /**
+   * The rail last left, or -1. Leaving is final: that rail cannot catch the bot
+   * again until it lands, latches its grapple or gets clear of the rail.
+   */
+  lastId: number;
 }
 
 export interface Bot {
@@ -127,6 +132,8 @@ export interface Bot {
 
   inForge: boolean;
   inCoolant: boolean;
+  /** Heat (%) vented in coolant since the last `coolantVent` event (events are rate-limited). */
+  coolantVented: number;
 
   /** Rung out: removed from play until a game mode respawns it. */
   out: boolean;
@@ -207,9 +214,10 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
       queued: false,
       spin: 0,
     },
-    rail: { id: -1, s: 0, speed: 0, reattach: 0 },
+    rail: { id: -1, s: 0, speed: 0, reattach: 0, lastId: -1 },
     inForge: false,
     inCoolant: false,
+    coolantVented: 0,
     out: false,
     lastHitBy: NO_BOT,
     lastHitTick: -1,
