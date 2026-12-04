@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import {
   makeBox,
   makeCylinder,
+  rayEnterShape,
   raycastShape,
   sphereContact,
   sphereOverlaps,
@@ -166,6 +167,43 @@ export interface RayHit {
   point: Vector3;
   normal: Vector3;
   collider: Collider;
+}
+
+/** Result slot for castRay: entry distance and collider id (-1 and maxDist when nothing is hit). */
+export interface CastHit {
+  t: number;
+  collider: number;
+}
+
+/**
+ * Allocation-free Arena.raycast for hot loops: the closest collider the unit ray enters within maxDist,
+ * broken barriers skipped. Writes the distance and collider id into `out` and returns whether anything
+ * was hit. Same shapes, arithmetic and tie rule as Arena.raycast (on equal distances the later collider
+ * wins), so the two agree bit for bit (tests/cableWrap.test.ts W01).
+ */
+export function castRay(
+  arena: Arena,
+  o: Vector3,
+  d: Vector3,
+  maxDist: number,
+  broken: readonly boolean[],
+  out: CastHit,
+): boolean {
+  let best = maxDist;
+  let id = -1;
+  const cs = arena.colliders;
+  for (let i = 0; i < cs.length; i++) {
+    const c = cs[i];
+    if (broken[c.id]) continue;
+    const t = rayEnterShape(c.shape, o.x, o.y, o.z, d.x, d.y, d.z, best);
+    if (t >= 0 && t <= best) {
+      best = t;
+      id = c.id;
+    }
+  }
+  out.t = best;
+  out.collider = id;
+  return id >= 0;
 }
 
 /** Runtime arena. Broken-barrier flags live in World state so they snapshot with it. */

@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { Arena, type ArenaDef, type Collider } from './arena';
 import type { ArchetypeId } from './archetypes';
 import { assignInPlace, cloneValue, createBot, profileOf, type Bot } from './bot';
+import { dropPivotsOnCollider, updateCableWrap, WRAP_DROP, WRAP_FLING } from './cableWrap';
 import { DT, NO_BOT, TICK_RATE, toMph } from './constants';
 import { sweptPointSphere, type Contact } from './collision';
 import {
@@ -22,10 +23,18 @@ import {
   updateHookFlight,
   type GrappleTarget,
 } from './grapple';
-import { applyHazards, detachRail, thrustersOnline, tryAttachRail, updateHeat, updateRail } from './heat';
+import {
+  applyHazards,
+  detachRail,
+  railJumpOff,
+  thrustersOnline,
+  tryAttachRail,
+  updateHeat,
+  updateRail,
+} from './heat';
 import { copyIntent, neutralIntent, type BotIntent } from './intent';
 import { resetMace, updateMaceHead, updateMaceInput } from './mace';
-import { applyControl, integrate } from './movement';
+import { applyControl, clampSpeed, integrate, type Edges } from './movement';
 import { defaultTuning, type Tuning } from './tuning';
 
 /** Everything needed to rewind the simulation (rollback, reconciliation, replays). */
@@ -43,10 +52,22 @@ const relStart = new Vector3();
 const relEnd = new Vector3();
 
 /**
- * Bit per tap button for the hit-stop input buffer (Bot.frozenHeld / frozenPresses). The grapple is a
- * hold (press fires, release lets go), so its bit is 0: a trigger tap inside a freeze is not replayed.
+ * Bit per tap button for the hit-stop input buffer (Bot.frozenHeld / frozenPresses) and for the tap
+ * edges controlBot works out each tick. The grapple is a hold (press fires, release lets go), so it has no
+ * tap bit: a trigger tap inside a freeze is not replayed.
  */
-const TAP_BIT = { jet: 1, dash: 2, grapple: 0, mace: 8, defense: 16, dodge: 32 } as const;
+const TAP_BIT = { jet: 1, dash: 2, mace: 8, defense: 16, dodge: 32 } as const;
+const TAP_MASK = TAP_BIT.jet | TAP_BIT.dash | TAP_BIT.mace | TAP_BIT.defense | TAP_BIT.dodge;
+/**
+ * frozenPresses only: RT, held before the freeze, was let go on a frozen tick. If it is held again when the
+ * freeze ends, that let-go-and-re-grab is replayed as a release and then a press (see controlBot).
+ */
+const GRAPPLE_UP = 64;
+
+/** Counts a timer down by one tick, never below 0. */
+function dec(v: number): number {
+  return v > 0 ? Math.max(0, v - DT) : 0;
+}
 
 function tapsHeld(i: BotIntent): number {
   return (
@@ -80,6 +101,8 @@ export class World {
    * Rewritten every step before it is read, so snapshots never need it.
    */
   private readonly bodyContacts: BodyContacts = { n: 0, velBefore: [], time: [] };
+  /** Per-call scratch for applyControl's press edges, overwritten before every call (never kept by it). */
+  private readonly edgesTmp: Edges = { jet: false, dash: false, dodge: false };
 
   constructor(arenaDef: ArenaDef, tuning: Tuning = defaultTuning()) {
     this.arena = new Arena(arenaDef);
@@ -186,10 +209,16 @@ export class World {
     for (const bot of bots) if (!bot.out) this.controlBot(bot, intents[bot.id] ?? NEUTRAL);
 
     for (const bot of bots) if (!bot.out) updateHookFlight(this, bot);
+    // Cable wrapping: every bot's pivots are settled before any cable is projected.
+    for (const bot of bots) if (!bot.out) this.stepCableWrap(bot);
     for (const bot of bots) if (!bot.out) solveTether(this, bot, true); // also counts taut time, once a tick
+    // Latch conversion, the far end of a reel and the tether write velocity after integrate()'s speed cap:
+    // cap it again before collisions read it, and once more after the bumps and the second tether pass.
+    for (const bot of bots) if (!bot.out) clampSpeed(bot);
     for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
     this.collideBots();
     for (const bot of bots) if (!bot.out) solveTether(this, bot);
+    for (const bot of bots) if (!bot.out) clampSpeed(bot);
 
     for (const bot of bots) {
       if (bot.out || bot.hitstop > 0) continue;
@@ -203,13 +232,15 @@ export class World {
   }
 
   private controlBot(bot: Bot, intent: BotIntent): void {
-    if (bot.hitstop > 0) {
+    const wasFrozen = bot.hitstop > 0;
+    if (wasFrozen) {
       bot.hitstop -= DT;
       if (bot.hitstop > 0) {
         // Frozen. prevIntent keeps the pre-freeze buttons; a tap made now is kept for the first free tick,
-        // even if it is let go before then.
+        // even if it is let go before then. So is letting go of RT (a let-go-and-re-grab).
         const held = tapsHeld(intent);
         bot.frozenPresses |= held & ~bot.frozenHeld;
+        if (!intent.grapple && bot.prevIntent.grapple) bot.frozenPresses |= GRAPPLE_UP;
         bot.frozenHeld = held;
         return;
       }
@@ -220,49 +251,81 @@ export class World {
     const prev = bot.prevIntent;
     const buffered = bot.frozenPresses;
     bot.frozenPresses = 0;
-    const pressed = (k: 'jet' | 'dash' | 'grapple' | 'mace' | 'defense' | 'dodge') =>
-      (intent[k] && !prev[k]) || (buffered & TAP_BIT[k]) !== 0;
-    const released = (k: 'grapple' | 'mace') => !intent[k] && prev[k];
+    // Tap edges as a bitmask (no per-tick closures). On the tick a freeze ends, the edge is taken against
+    // what the last frozen tick held, not prevIntent (which still holds the pre-freeze buttons), so a
+    // re-press landing exactly on this tick counts; presses made during the freeze come from the buffer.
+    const heldBefore = wasFrozen ? bot.frozenHeld : tapsHeld(prev);
+    const edges = (tapsHeld(intent) & ~heldBefore) | (buffered & TAP_MASK);
 
     this.tickTimers(bot);
     updateHeat(this, bot);
 
-    // Defence: EMP Cable-Snap / Magnetic Pulse Parry.
-    if (pressed('defense')) pressDefense(this, bot);
-    updateParry(this, bot, intent.defense, DT);
+    // Defence: EMP Cable-Snap / Magnetic Pulse Parry. A buffered LB tap (pressed and let go inside the
+    // freeze) holds its window open for this one tick, like a one-tick tap outside a freeze: it deflects a
+    // strike that lands this tick, and whiffs on the next one if nothing came.
+    if (edges & TAP_BIT.defense) pressDefense(this, bot);
+    updateParry(this, bot, intent.defense || (buffered & TAP_BIT.defense) !== 0, DT);
 
     // Grapple. RT is a hold: a press the grapple cannot act on yet (its cooldown after a release or miss)
     // is kept and fires the moment it can, with that tick's aim and lock, for as long as RT stays held.
-    // A press during an EMP winch stun is dropped: the stun is the punishment.
+    // A press during an EMP winch stun is dropped: the stun is the punishment. RT held before a freeze,
+    // let go during it and held again as it ends is a release and then a press.
     const gs = bot.grapple;
-    if (pressed('grapple') && gs.phase === 'none' && gs.winchStun <= 0) gs.queued = true;
+    const regrab = (buffered & GRAPPLE_UP) !== 0 && prev.grapple && intent.grapple;
+    if (regrab) releaseGrapple(this, bot);
+    const grapplePressed = (intent.grapple && !prev.grapple) || regrab;
+    if (grapplePressed && gs.phase === 'none' && gs.winchStun <= 0) gs.queued = true;
     if (!intent.grapple) gs.queued = false;
-    if (released('grapple')) releaseGrapple(this, bot);
+    if (!intent.grapple && prev.grapple) releaseGrapple(this, bot);
     else if (gs.queued && gs.phase === 'none' && fireGrapple(this, bot, intent.aim, intent.lockTarget)) {
       gs.queued = false; // one shot per press: a miss while RT stays held does not fire again
     }
     applyReel(this, bot, Math.max(-1, Math.min(1, intent.reel)));
 
     // Mace.
-    updateMaceInput(this, bot, intent, pressed('mace'), released('mace'));
+    updateMaceInput(this, bot, intent, (edges & TAP_BIT.mace) !== 0, !intent.mace && prev.mace);
 
     // Movement. A dodge that will really fire leaves the rail first (vel still holds the
-    // grind velocity), so its brake and sidestep are integrated like anywhere else.
-    if (bot.rail.id >= 0 && pressed('dodge') && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) detachRail(this, bot);
+    // grind velocity), so its brake and sidestep are integrated like anywhere else. A jump pressed on
+    // that same tick is still the rail's free jump-off (before the dodge brake), not an air jet burst.
+    let jet = (edges & TAP_BIT.jet) !== 0;
+    const dodge = (edges & TAP_BIT.dodge) !== 0;
+    if (bot.rail.id >= 0 && dodge && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) {
+      if (jet) {
+        railJumpOff(this, bot, intent.move);
+        bot.jetHeld = 0;
+        jet = false;
+      }
+      detachRail(this, bot);
+    }
     if (bot.rail.id >= 0) {
-      updateRail(this, bot, pressed('jet'), intent.move);
+      updateRail(this, bot, jet, intent.move);
     } else {
-      applyControl(this, bot, intent, { jet: pressed('jet'), dash: pressed('dash'), dodge: pressed('dodge') });
+      const e = this.edgesTmp;
+      e.jet = jet;
+      e.dash = (edges & TAP_BIT.dash) !== 0;
+      e.dodge = dodge;
+      applyControl(this, bot, intent, e);
       integrate(this, bot);
     }
-    // A launch is spent once the bot slows below wall-bounce speed (checked once per tick, after movement).
-    if (bot.launched && bot.vel.length() < this.tuning.combat.wallBounceMinSpeed) bot.launched = false;
+    // A launch is spent once the bot slows below wall-bounce speed, or once it is back on the ground out of
+    // hit-stun and no faster than it can run on its own (checked once per tick, after movement; `grounded`
+    // is from last tick's collideArena).
+    if (bot.launched) {
+      const c = this.tuning.combat;
+      const speed = bot.vel.length();
+      if (
+        speed < c.wallBounceMinSpeed ||
+        (bot.grounded && bot.hitstun <= 0 && speed <= profileOf(bot).maxGroundSpeed * c.launchSpentRunFactor)
+      ) {
+        bot.launched = false;
+      }
+    }
     copyIntent(intent, prev);
     bot.frozenHeld = tapsHeld(intent);
   }
 
   private tickTimers(bot: Bot): void {
-    const dec = (v: number) => (v > 0 ? Math.max(0, v - DT) : 0);
     bot.hitstun = dec(bot.hitstun);
     bot.invuln = dec(bot.invuln);
     bot.dashCooldown = dec(bot.dashCooldown);
@@ -307,6 +370,8 @@ export class World {
             speedMph: intoMph,
           });
           this.releaseCablesOnCollider(collider.id);
+          // Cables only bent round the barrier stay latched: they lose those pivots (cableWrap.ts).
+          dropPivotsOnCollider(this, collider.id);
           continue;
         }
         bot.pos.addScaledVector(nrm, contact.depth);
@@ -325,6 +390,17 @@ export class World {
       }
     }
     bot.grounded = grounded;
+  }
+
+  /**
+   * One tick of cable wrapping for the bot's latched cable (cableWrap.ts). A cable wound out round a
+   * pillar or post at speed is flung (a slingshot release that sets the cooldown like RT); one with too
+   * many bends, or a clutch past the winch's reach, is let go without the slingshot.
+   */
+  private stepCableWrap(bot: Bot): void {
+    const r = updateCableWrap(this, bot);
+    if (r === WRAP_FLING) releaseGrapple(this, bot, true, true);
+    else if (r === WRAP_DROP) releaseGrapple(this, bot, false);
   }
 
   private releaseCablesOnCollider(colliderId: number): void {

@@ -15,7 +15,9 @@ import {
   type Material,
   type Object3D,
 } from 'three';
+import type { Arena } from '../sim/arena';
 import { profileOf, type Bot } from '../sim/bot';
+import { cablePolyline } from '../sim/cableWrap';
 import { muzzle } from '../sim/grapple';
 import { CHASSIS_COLORS, PALETTE } from './palette';
 
@@ -45,8 +47,14 @@ export class BotView {
   readonly maceHead: Mesh;
   private maceMat: MeshStandardMaterial;
   private chain: Mesh;
-  private cable: Mesh;
+  /** Holds the cable's segment meshes (one per straight stretch of a wrapped cable). */
+  private cable = new Group();
+  /** Lazily grown pool of cable segments; all share `cableGeo` and `cableMat`. */
+  private segs: Mesh[] = [];
+  private cableGeo: CylinderGeometry;
   private cableMat: MeshBasicMaterial;
+  /** Preallocated polyline points (owner end, pivots, anchor end). */
+  private pts: Vector3[] = [];
   private hook: Mesh;
   private archetype: string;
 
@@ -59,7 +67,14 @@ export class BotView {
   readonly renderPos = new Vector3();
   readonly renderMace = new Vector3();
 
-  constructor(bot: Bot) {
+  /**
+   * `arena` lets a wrapped cable bend round its pivots; without it (tests, tools) the cable is drawn
+   * straight.
+   */
+  constructor(
+    bot: Bot,
+    private readonly arena: Arena | null = null,
+  ) {
     this.archetype = bot.archetype;
     const r = profileOf(bot).radius;
     const colors = CHASSIS_COLORS[bot.archetype];
@@ -127,8 +142,19 @@ export class BotView {
     this.maceHead.castShadow = true;
     this.chain = new Mesh(new CylinderGeometry(0.05, 0.05, 1, 5), frameMat);
     this.cableMat = new MeshBasicMaterial({ color: 0xbfe9ff });
-    this.cable = new Mesh(new CylinderGeometry(0.04, 0.04, 1, 5), this.cableMat);
+    this.cableGeo = new CylinderGeometry(0.04, 0.04, 1, 5);
+    this.addSeg();
+    for (let i = 0; i < MAX_CABLE_PTS; i++) this.pts.push(new Vector3());
     this.hook = new Mesh(new ConeGeometry(0.22, 0.5, 8), this.cableMat);
+  }
+
+  /** Grows the segment pool by one mesh (only when a cable first needs more stretches than ever before). */
+  private addSeg(): Mesh {
+    const m = new Mesh(this.cableGeo, this.cableMat);
+    m.visible = false;
+    this.segs.push(m);
+    this.cable.add(m);
+    return m;
   }
 
   addTo(parent: Object3D): void {
@@ -138,8 +164,8 @@ export class BotView {
   /**
    * Removes the view and frees its GPU resources. Detaching alone leaks: the
    * renderer keeps each geometry's buffers and VAOs until it is disposed.
-   * Materials are shared inside a view (frame, accent, cable), hence the Sets;
-   * nothing is shared between views.
+   * Materials and geometries are shared inside a view (frame, accent, the
+   * pooled cable segments), hence the Sets; nothing is shared between views.
    */
   dispose(parent: Object3D): void {
     const parts = [this.root, this.maceHead, this.chain, this.cable, this.hook];
@@ -241,13 +267,31 @@ export class BotView {
     if (show) {
       const from = muzzle(bot, cableFrom).add(this.renderPos).sub(bot.pos);
       const to = gs.phase === 'latched' ? (gs.targetBot >= 0 ? (renderPosOf(gs.targetBot) ?? gs.point) : gs.point) : gs.hookPos;
-      stretch(this.cable, from, to);
+      // A wrapped cable is a polyline over its pivots: owner end, pivots (arcs as several points), anchor.
+      const pts = this.pts;
+      let n = 2;
+      if (gs.phase === 'latched' && gs.pivots.length > 0 && this.arena) {
+        n = cablePolyline(this.arena, bot, from, to, pts, MAX_CABLE_PTS);
+      } else {
+        pts[0].copy(from);
+        pts[1].copy(to);
+      }
+      while (this.segs.length < n - 1) this.addSeg();
+      for (let j = 0; j < this.segs.length; j++) {
+        if (j < n - 1) stretch(this.segs[j], pts[j], pts[j + 1]);
+        else this.segs[j].visible = false;
+      }
       this.cableMat.color.set(gs.phase === 'latched' ? 0x9fe8ff : 0xe0f6ff);
       this.hook.position.copy(to);
-      this.hook.quaternion.setFromUnitVectors(UP, hookDir.subVectors(to, from).normalize());
+      // Along the last stretch, so the hook points into whatever the cable comes off.
+      hookDir.subVectors(pts[n - 1], pts[n - 2]);
+      if (hookDir.lengthSq() > 1e-8) this.hook.quaternion.setFromUnitVectors(UP, hookDir.normalize());
     }
   }
 }
+
+/** Polyline capacity: enough for any cable (cablePolyline needs 34 for 16 pivots; arcs use the rest). */
+const MAX_CABLE_PTS = 64;
 
 // Scratch for update() (one view updates at a time), so a frame allocates nothing.
 const hand = new Vector3();

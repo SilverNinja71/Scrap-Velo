@@ -9,6 +9,12 @@ const PITCH_MAX = 1.4;
 const LOCK_RANGE = 120;
 /** Metres one radian off the screen centre is worth: only breaks near-ties between rivals. */
 const LOCK_ANGLE_WEIGHT = 4;
+/** Half-width of the camera's wall probe: wide enough to catch a guardrail just under the centre ray. */
+const CAMERA_RADIUS = 0.5;
+/** Gap kept between the camera and whatever the probe hit. */
+const CAMERA_MARGIN = 0.4;
+/** Radians below the view centre at which the camera checks for low walls filling the bottom of the screen. */
+const LOWER_VIEW_PITCH = [0.3, 0.45, 0.6];
 
 /** The rig's feel-tuning numbers (the tuning panel exports and restores these). */
 export interface CameraTuning {
@@ -47,6 +53,13 @@ export class CameraRig implements CameraTuning {
   private readonly right = new Vector3();
   private readonly desired = new Vector3();
   private readonly tmp = new Vector3();
+  private readonly probeFrom = new Vector3();
+  private readonly probeTo = new Vector3();
+  private readonly probeUp = new Vector3();
+  private readonly probeSide = new Vector3();
+  private readonly probeOrigin = new Vector3();
+  /** Current allowed boom length after wall probing (eases back out). */
+  private pull = Infinity;
 
   constructor(aspect: number) {
     this.camera = new PerspectiveCamera(75, aspect, 0.1, 900);
@@ -143,12 +156,35 @@ export class CameraRig implements CameraTuning {
     this.right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     this.desired.copy(this.pivot).addScaledVector(this.fwd, -dist).addScaledVector(this.right, 0.7);
 
-    // Keep the camera out of walls.
+    // Keep the camera out of walls, and keep low walls (guardrails behind a spawn) from filling the bottom
+    // of the view: probe a bundle of rays from the pivot and from the bot's body, and pull in to the
+    // nearest hit. Pull in at once; ease back out so the view does not pop.
     this.tmp.subVectors(this.desired, this.pivot);
     const len = this.tmp.length();
     this.tmp.multiplyScalar(1 / len);
-    const hit = world.raycast(this.pivot, this.tmp, len + 0.4);
-    if (hit) this.desired.copy(this.pivot).addScaledVector(this.tmp, Math.max(0.8, hit.t - 0.4));
+    let allowed = this.probe(world, this.pivot, this.tmp, len);
+    this.probeFrom.copy(this.pivot);
+    this.probeFrom.y -= 1.6; // the bot's body
+    this.probeTo.subVectors(this.desired, this.probeFrom);
+    const bodyLen = this.probeTo.length();
+    this.probeTo.multiplyScalar(1 / bodyLen);
+    allowed = Math.min(allowed, len * (this.probe(world, this.probeFrom, this.probeTo, bodyLen) / bodyLen));
+    // A low wall just in front of the camera (a guardrail behind the spawn) misses every ray to the bot
+    // but fills the bottom of the screen. Look down the lower view: anything standing above the bot's feet
+    // between camera and bot pulls the camera in past it. The floor the bot stands on is ignored.
+    const feetY = targetPos.y - 0.3;
+    for (const down of LOWER_VIEW_PITCH) {
+      const p = this.pitch - down;
+      const cp = Math.cos(p);
+      this.probeTo.set(-Math.sin(this.yaw) * cp, Math.sin(p), -Math.cos(this.yaw) * cp);
+      const hit = world.raycast(this.desired, this.probeTo, len);
+      if (!hit || hit.point.y <= feetY) continue;
+      const s = this.probeFrom.subVectors(hit.point, this.pivot).dot(this.tmp);
+      if (s > 0 && s < len) allowed = Math.min(allowed, s - CAMERA_MARGIN);
+    }
+    allowed = Math.max(0.8, allowed);
+    this.pull = allowed < this.pull ? allowed : this.pull + (allowed - this.pull) * (1 - Math.exp(-3 * dt));
+    this.desired.copy(this.pivot).addScaledVector(this.tmp, Math.min(len, this.pull));
 
     // Shake along the strike vector plus jitter.
     this.trauma = Math.max(0, this.trauma - dt * 1.8);
@@ -174,6 +210,28 @@ export class CameraRig implements CameraTuning {
     // lookAt refreshes the matrices before it sets the new rotation, so they
     // still hold last frame's. The HUD projects through them before render.
     this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * How far along `dir` (unit) from `from` the camera may sit, up to `len`: the nearest hit of the centre
+   * ray and four rays offset by CAMERA_RADIUS around it, minus a margin.
+   */
+  private probe(world: World, from: Vector3, dir: Vector3, len: number): number {
+    // Offsets perpendicular to dir: world up projected off dir, and the side vector.
+    this.probeUp.set(0, 1, 0).addScaledVector(dir, -dir.y);
+    if (this.probeUp.lengthSq() < 1e-6) this.probeUp.set(1, 0, 0);
+    this.probeUp.normalize();
+    this.probeSide.crossVectors(dir, this.probeUp);
+    let best = len;
+    for (let k = 0; k < 5; k++) {
+      const o = k === 0 ? 0 : CAMERA_RADIUS;
+      const axis = k === 1 || k === 2 ? this.probeUp : this.probeSide;
+      const sign = k === 1 || k === 3 ? 1 : -1;
+      this.probeOrigin.copy(from).addScaledVector(axis, o * sign);
+      const hit = world.raycast(this.probeOrigin, dir, len + CAMERA_MARGIN);
+      if (hit) best = Math.min(best, hit.t - CAMERA_MARGIN);
+    }
+    return best;
   }
 
   /** Aim ray from the unshaken camera through the reticle. */

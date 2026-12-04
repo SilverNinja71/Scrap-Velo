@@ -146,7 +146,16 @@ export function integrate(w: World, bot: Bot): void {
     const k = Math.max(0, 1 - (drag * DT) / speed);
     bot.vel.multiplyScalar(k);
   }
-  const s2 = bot.vel.length();
-  if (s2 > HARD_SPEED_CAP) bot.vel.multiplyScalar(HARD_SPEED_CAP / s2);
+  clampSpeed(bot);
   bot.pos.addScaledVector(bot.vel, DT);
+}
+
+/**
+ * Enforces HARD_SPEED_CAP on the bot's velocity. integrate() applies it before moving the bot (so nothing
+ * tunnels); World.step applies it again after the phases that write velocity later in the tick (latch
+ * conversion, the far end of a reel, the tether and body bumps), so no bot ends a tick over the cap.
+ */
+export function clampSpeed(bot: Bot): void {
+  const s2 = bot.vel.lengthSq();
+  if (s2 > HARD_SPEED_CAP * HARD_SPEED_CAP) bot.vel.multiplyScalar(HARD_SPEED_CAP / Math.sqrt(s2));
 }

@@ -5,6 +5,36 @@ import { neutralIntent, type BotIntent } from './intent';
 
 export type GrapplePhase = 'none' | 'flying' | 'latched';
 
+/** 0 = POINT (box edge or face, cylinder cap), 1 = ARC (vertical cylinder side), 2 = RIM (cylinder cap edge). */
+export type CablePivotKind = 0 | 1 | 2;
+
+/**
+ * One place where a latched cable bends round arena geometry (see cableWrap.ts). Plain data, created
+ * only by cableWrap's pivot factory, which sets every field in this order: the key order is fixed so
+ * snapshots serialise identically everywhere.
+ */
+export interface CablePivot {
+  kind: CablePivotKind;
+  /** Collider the cable bends round. */
+  collider: number;
+  /** Anchor-side contact (ARC: where the cable meets the cylinder). */
+  a: Vector3;
+  /** Owner-side contact (ARC: where it leaves the cylinder). Equal to `a` for POINT and RIM. */
+  b: Vector3;
+  /** POINT / RIM: outward unit normal, for the lift-off test. */
+  normal: Vector3;
+  /** POINT on a box edge: unit slide axis; `lo`..`hi` bound a·axis (lo === hi: the pivot cannot slide). */
+  axis: Vector3;
+  lo: number;
+  hi: number;
+  /** ARC: winding sense about +Y (+1 = increasing atan2(z, x)). RIM: +1 top cap, -1 bottom cap. */
+  sigma: number;
+  /** ARC: continuous (unwrapped) entry angle. RIM: its angle round the cap edge. */
+  phiIn: number;
+  /** ARC: continuous exit angle. RIM: same as phiIn. */
+  phiOut: number;
+}
+
 export interface GrappleState {
   phase: GrapplePhase;
   /** Bot the hook is homing on / latched to, or NO_BOT for world anchors. */
@@ -32,6 +62,25 @@ export interface GrappleState {
    * slingshot boost needs `grapple.slingshotMinTaut` of it: a real swing, not a latch-and-let-go tap.
    */
   tautTime: number;
+  /**
+   * Radians the bot has swung round its cable's swing point since the latch (tangential speed over cable
+   * radius, summed on the same ticks as tautTime). The slingshot also needs `grapple.slingshotMinSweep` of
+   * it: pumping RT on one anchor the moment the cable has pulled for 0.2 s is not a swing.
+   */
+  swept: number;
+  /**
+   * Where a latched cable bends round arena geometry, anchor end first (cableWrap.ts). Empty for a
+   * straight cable, which runs the original straight-cable code untouched.
+   */
+  pivots: CablePivot[];
+  /** Cable tied up between the anchor end and the owner-side pivot (arcs included), cached each tick. */
+  fixedLength: number;
+  /** Owner-end position at which the owner's free stretch of cable was last verified clear of geometry. */
+  clearA: Vector3;
+  /** The same for the rival end of a bot-to-bot cable. */
+  clearB: Vector3;
+  /** Static anchor as the wrap queries see it: `point` lifted a few cm off the face it latched. */
+  anchorQ: Vector3;
 }
 
 export type MacePhase = 'idle' | 'swing' | 'recovery' | 'charging';
@@ -104,12 +153,25 @@ export interface Bot {
   /** Part of the pending launch came from a hit or shockwave, not only clash pushes. */
   pendingLaunchHit: boolean;
   /**
-   * Flying from a hit or shockwave launch: barriers break and walls bounce it even after hit-stun
-   * ends. Ends when the bot propels itself (jump, jet burst, dash, dodge), latches a grapple, catches
-   * a rail, respawns or slows below `combat.wallBounceMinSpeed`. Touching the ground does not end it.
+   * One hit or shockwave part of the pending launch was stronger than `combat.knockOffSpeed` on its own
+   * (it knocked the bot off on contact), so the bot is `launched` when the launch lands.
+   */
+  pendingLaunchKnock: boolean;
+  /** Strength (m/s) of the hit or shockwave part that holds the kill credit; clash parts never count. */
+  pendingLaunchCredit: number;
+  /**
+   * Set when a launch holding a hit or shockwave stronger than `combat.knockOffSpeed` lands (judged per
+   * hit, like the knock-off): barriers break and walls bounce it, even after hit-stun ends. Ends when the
+   * bot propels itself (jump, jet burst, dash, dodge), latches a grapple, catches a rail, respawns, slows
+   * below `combat.wallBounceMinSpeed`, or is on the ground out of hit-stun and no faster than
+   * `combat.launchSpentRunFactor` × its top run speed. Hit-stun alone does not set it.
    */
   launched: boolean;
-  /** Hit-stun after a launch: reduced control. Also counts as launched for barriers and wall bounces. */
+  /**
+   * Hit-stun after a hit, shockwave or clash launch: reduced air control, no ground control, no jump, jet
+   * burst or dash, a gentler dodge brake, no rail catches. Does not count as launched for barriers or
+   * wall bounces.
+   */
   hitstun: number;
   /** Dodge evade frames: mace hits and hooks miss. */
   invuln: number;
@@ -145,7 +207,8 @@ export interface Bot {
    * Hit-stop input buffer, one bit per tap button (jet, dash, mace, defense, dodge; see world.ts
    * controlBot). `frozenHeld` is what the last control tick held; `frozenPresses` collects presses made
    * while frozen, which fire on the first tick out of the freeze even if already released. The grapple
-   * is a hold, so it is never buffered.
+   * is a hold, so a trigger tap is never buffered; only letting go of an RT held since before the freeze
+   * is recorded (bit 64), so a let-go-and-re-grab inside the freeze still releases and fires again.
    */
   frozenHeld: number;
   frozenPresses: number;
@@ -153,6 +216,16 @@ export interface Bot {
 
 export function profileOf(bot: Bot): ArchetypeProfile {
   return ARCHETYPES[bot.archetype];
+}
+
+/**
+ * The frozen-end velocity rule: how fast a bot at the end of a cable really moves. A bot in hit-stop is
+ * frozen in place, so 0, whatever velocity it stores for when the freeze ends (a parry recoil, its speed
+ * before the hit). A grinding bot is kinematic and really moves at its stored rail velocity, so that counts.
+ * Shared by the straight cable (grapple.ts, which re-exports it) and the wrapped one (cableWrap.ts).
+ */
+export function cableEndVel(b: Bot, out: Vector3): Vector3 {
+  return b.hitstop > 0 ? out.set(0, 0, 0) : out.copy(b.vel);
 }
 
 export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
@@ -174,6 +247,8 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
     pendingLaunch: new Vector3(),
     hasPendingLaunch: false,
     pendingLaunchHit: false,
+    pendingLaunchKnock: false,
+    pendingLaunchCredit: 0,
     launched: false,
     hitstun: 0,
     invuln: 0,
@@ -198,6 +273,12 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
       slingshot: 0,
       queued: false,
       tautTime: 0,
+      swept: 0,
+      pivots: [],
+      fixedLength: 0,
+      clearA: new Vector3(),
+      clearB: new Vector3(),
+      anchorQ: new Vector3(),
     },
     mace: {
       phase: 'idle',

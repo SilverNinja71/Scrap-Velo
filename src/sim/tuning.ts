@@ -30,7 +30,7 @@ export interface Tuning {
     dashMinSpeedAlongAim: number;
     dashHeat: number;
     dashCooldown: number;
-    /** Reduced control while launched (fraction of normal air accel). */
+    /** Reduced control during hit-stun (fraction of normal air accel). */
     hitstunControl: number;
   };
   grapple: {
@@ -54,9 +54,47 @@ export interface Tuning {
      * that a quick hook-turn round a post still counts.
      */
     slingshotMinTaut: number;
+    /**
+     * Radians the bot must have swung round the cable since the latch (grapple.swept) for a release to
+     * count as a slingshot. A held pendulum from horizontal to the bottom sweeps 1.57 and a hook-turn round
+     * a post about that, and a run-and-reel swing about 0.4. Re-latching one anchor every 0.2 s to farm the boost
+     * sweeps less, and the low-drag window share stops chained releases stacking.
+     */
+    slingshotMinSweep: number;
+    /**
+     * Seconds of reduced drag after a slingshot. A slingshot released while the last one's window is still
+     * open gets only the boost share the window has run down (1 − left / window), so chained releases
+     * cannot stack the boost faster than real swings allow.
+     */
     slingshotWindow: number;
     slingshotDragScale: number;
     cooldown: number;
+    /**
+     * Cable wrapping master switch (cableWrap.ts): a latched cable bends round box edges and faces and
+     * round cylinder sides and rims instead of passing through them. false gives the straight cable,
+     * bit-identical to the game before wrapping existed.
+     */
+    wrap: boolean;
+    /** Least free cable (m) left next to the bot past a box-edge or rim bend; the winch stops there. */
+    wrapMinFree: number;
+    /**
+     * Wound round a pillar or post, the free cable next to the bot is held at
+     * pillar radius + bot radius + this margin (m): enough room for a tangential fling to clear it.
+     */
+    wrapFlingMargin: number;
+    /**
+     * Tetherball: a static cable wound out round a cylinder or a square post at releaseBoostMinSpeed or
+     * more releases on its own, with the bot's velocity turned tangential (speed kept) and a normal
+     * slingshot release (grappleRelease.fling). Slower winds, edges, rims and bot-to-bot cables clutch
+     * instead (pay out to hold the free length). false: always clutch (a playtest switch).
+     */
+    wrapAutoFling: boolean;
+    /**
+     * Wrapped static cables keep orbit speed: the taut projection gives back the share of the removed
+     * radial speed that one tick of rotation makes, never more than was removed (energy-safe).
+     * Straight cables are unaffected.
+     */
+    wrapKeepOrbitSpeed: boolean;
   };
   combat: {
     /**
@@ -106,6 +144,12 @@ export interface Tuning {
     bodyRestitution: number;
     wallBounceRestitution: number;
     wallBounceMinSpeed: number;
+    /**
+     * A launch is spent once the bot is on the ground, out of hit-stun and no faster than this multiple of
+     * its own top run speed: it is running on its own power again, so it no longer breaks barriers or
+     * bounces off walls. A real launch skidding along the floor faster than that stays launched.
+     */
+    launchSpentRunFactor: number;
   };
   defense: {
     parryWindow: number;
@@ -193,9 +237,15 @@ export function defaultTuning(): Tuning {
       releaseBoost: 4,
       releaseBoostMinSpeed: 14,
       slingshotMinTaut: 0.2,
+      slingshotMinSweep: 0.35,
       slingshotWindow: 0.6,
       slingshotDragScale: 0.25,
       cooldown: 0.2,
+      wrap: true,
+      wrapMinFree: 3.5,
+      wrapFlingMargin: 0.5,
+      wrapAutoFling: true,
+      wrapKeepOrbitSpeed: true,
     },
     combat: {
       targetSpeedCredit: 0.15,
@@ -233,6 +283,7 @@ export function defaultTuning(): Tuning {
       bodyRestitution: 0.2,
       wallBounceRestitution: 0.45,
       wallBounceMinSpeed: 12,
+      launchSpentRunFactor: 1.1,
     },
     defense: {
       parryWindow: 0.3,

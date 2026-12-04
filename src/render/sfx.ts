@@ -111,7 +111,12 @@ export class Sfx {
         if (isPlayerInvolved(e.bot)) this.tone(1400, 700, 0.07, 0.15, 'square');
         break;
       case 'grappleRelease':
-        if (isPlayerInvolved(e.bot) && e.slingshot) this.hiss(0.25, 0.2, 900, 0.7);
+        // A wound-out fling is a slingshot to the player even when the boost gate held it back.
+        if (isPlayerInvolved(e.bot) && (e.slingshot || e.fling)) this.hiss(0.25, 0.2, 900, 0.7);
+        break;
+      case 'cableWrap':
+        // Short metallic tick as the cable bites onto an edge (nothing when it comes off).
+        if (e.wrapped && isPlayerInvolved(e.bot)) this.tone(2600, 1700, 0.04, 0.08, 'triangle');
         break;
       case 'jet':
         if (isPlayerInvolved(e.bot)) this.hiss(e.kind === 'dash' ? 0.3 : 0.18, 0.25, e.kind === 'dash' ? 600 : 1100, 0.6);

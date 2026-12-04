@@ -16,12 +16,15 @@ function noGravityOrDrag(t: Tuning) {
   t.movement.airDragQuadratic = 0;
 }
 
-/** The launch rule: cancel only the part of `vel` that opposes the launch, then add the launch. */
-function afterLaunch(vel: Vector3, launch: Vector3): Vector3 {
+/**
+ * The launch rule: cancel the part of `vel` that opposes the launch (for a hit or shockwave launch no
+ * more than the launch's own strength; a clash-only launch cancels all of it), then add the launch.
+ */
+function afterLaunch(vel: Vector3, launch: Vector3, clashOnly = false): Vector3 {
   const d = launch.clone().normalize();
   const vd = vel.dot(d);
   const out = vel.clone();
-  if (vd < 0) out.addScaledVector(d, -vd);
+  if (vd < 0) out.addScaledVector(d, clashOnly ? -vd : Math.min(-vd, launch.length()));
   return out.add(launch);
 }
 
@@ -83,14 +86,17 @@ describe('a launch changes the target velocity instead of replacing it', () => {
     }
   });
 
-  it('only motion against the launch is cancelled, so speed along the launch never drops', () => {
+  it('only motion against the launch is cancelled, and no more of it than the launch is strong', () => {
     const { hits, before, release } = chaseTap(30, [2.5, 0]);
     expect(hits).toHaveLength(1);
     const d = hits[0].dir;
-    // This swing launches partly against the target's own motion: that component is cancelled, not the rest.
-    expect(before.dot(d)).toBeLessThan(0);
+    const kb = hits[0].knockback;
+    // This swing launches partly against the target's own motion, faster than the launch is strong: the
+    // launch cancels as much of that component as it is strong, then adds itself. The rest is untouched.
+    expect(-before.dot(d)).toBeGreaterThan(kb);
     expectVec(release.vel, afterLaunch(before, launchOf(hits[0])));
-    expect(release.vel.dot(d)).toBeCloseTo(hits[0].knockback, 6);
+    expect(release.vel.dot(d)).toBeCloseTo(before.dot(d) + 2 * kb, 6);
+    expect(release.vel.distanceTo(before)).toBeCloseTo(2 * kb, 6);
     expect(release.vel.length()).toBeGreaterThan(25);
   });
 
@@ -116,7 +122,7 @@ describe('a launch changes the target velocity instead of replacing it', () => {
     for (const id of [0, 1]) {
       expect(watch[id].r.tick).toBeGreaterThan(0);
       // Drag is on, so allow for one tick of it.
-      expectVec(watch[id].r.vel, afterLaunch(before[id], pushes[id]), 1);
+      expectVec(watch[id].r.vel, afterLaunch(before[id], pushes[id], true), 1);
     }
     expect(watch[0].r.vel.z).toBeGreaterThan(10);
     expect(watch[1].r.vel.z).toBeLessThan(-10);
@@ -311,6 +317,24 @@ describe('launches knock a grinder off its rail', () => {
     expect(w.bots[0].rail.id).toBe(-1);
     // Pushed back the way it came.
     expect(w.bots[0].vel.x).toBeLessThan(0);
+  });
+
+  it('a parry pushes a grinder off its rail: the recoil survives the freeze', () => {
+    const w = makeWorld(['strider', 'strider'], noGravityOrDrag);
+    placeBot(w, 0, [2, 2.3, 40], [12, 0, 0]); // grinder
+    placeBot(w, 1, [16, 2.3, 40]); // defender hovering ahead on the rail line
+    let swung = false;
+    const events = run(w, 90, (_t, i) => {
+      const gap = w.bots[1].pos.x - w.bots[0].pos.x;
+      i[0].aim.set(1, 0, 0);
+      i[1].aim.set(-1, 0, 0);
+      i[1].defense = gap < 8;
+      if (!swung && gap < 6) i[0].mace = swung = true;
+    });
+    expect(ofType(events, 'parry')).toHaveLength(1);
+    expect(ofType(events, 'railEnd').filter((e) => e.bot === 0)).toHaveLength(1);
+    expect(w.bots[0].rail.id).toBe(-1);
+    expect(w.bots[0].vel.x).toBeLessThan(0); // still recoiling after the freeze
   });
 
   it('a shockwave pushes a grinding bystander off its rail', () => {
@@ -568,5 +592,146 @@ describe('hit-stopped bots in body contact', () => {
       expect(w.bots[1].vel.z).toBeCloseTo(-approach * e, 9);
       expect(w.bots[0].pos.distanceTo(w.bots[1].pos)).toBeCloseTo(2.1, 9);
     }
+  });
+});
+
+describe('a launch is bounded by its strength', () => {
+  it('a standing tap on a fast fly-by changes its velocity by at most twice the knockback', () => {
+    const w = makeWorld(['strider', 'strider']);
+    placeBot(w, 0, [0, 20, 0]); // stander
+    placeBot(w, 1, [2.5, 20, -8], [0, 0, 38]); // 85 mph fly-by
+    const target = w.bots[1];
+    const before = new Vector3();
+    w.onType('hit', () => before.copy(target.vel));
+    const watch = releaseWatcher(w, 1);
+    const aim = new Vector3(0.25, 0, -1).normalize();
+    const events = run(w, 40, (t, i) => {
+      watch.poll();
+      i[0].aim.copy(aim);
+      i[0].mace = t === 10;
+    });
+    const hits = ofType(events, 'hit');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].speedMph).toBeLessThan(30);
+    expect(watch.r.tick).toBeGreaterThan(0);
+    // One tick of gravity and drag on top of the launch.
+    expect(watch.r.vel.distanceTo(before)).toBeLessThanOrEqual(2 * hits[0].knockback + 0.5);
+    expect(watch.r.vel.z).toBeGreaterThan(0.5 * before.z);
+  });
+
+  it('a shockwave caught at the edge of its radius barely moves a bystander flying into it', () => {
+    const w = makeWorld(['strider', 'strider', 'strider']);
+    placeBot(w, 0, [0, 20, 5], [0, 0, -40]);
+    placeBot(w, 1, [0, 20, 0]);
+    placeBot(w, 2, [10, 20, 0], [-40, 0, 0]);
+    const by = w.bots[2];
+    const before = new Vector3();
+    let push = -1;
+    w.onType('shockwave', (e) => {
+      if (!e.affected.includes(2)) return;
+      before.copy(by.vel);
+      push = by.pendingLaunch.length();
+    });
+    const watch = releaseWatcher(w, 2);
+    run(w, 40, (t, i) => {
+      watch.poll();
+      i[0].aim.set(0, 0, -1);
+      i[0].mace = t === 0;
+    });
+    expect(push).toBeGreaterThan(0);
+    expect(watch.r.tick).toBeGreaterThan(0);
+    expect(watch.r.vel.distanceTo(before)).toBeLessThanOrEqual(2 * push + 1);
+  });
+});
+
+describe('launched and kill credit are decided per hit, not on the merged launch', () => {
+  it('two light hits in one freeze leave a latched target on its cable and not launched', () => {
+    const w = makeWorld(['strider', 'strider', 'strider'], noGravityOrDrag);
+    placeBot(w, 1, [0, 20, -3]);
+    const target = w.bots[1];
+    target.grapple.point.set(0, 40, -3);
+    latch(w, target);
+    placeBot(w, 0, [-3, 21.5, 0], [0, 0, -14]);
+    placeBot(w, 2, [1.5, 18, 0], [0, 0, -14]);
+    let launchedEver = false;
+    const events = run(w, TICK_RATE / 2, (t, i) => {
+      for (const id of [0, 2]) {
+        i[id].aim.copy(target.pos).sub(w.bots[id].pos).normalize();
+        i[id].mace = t === 0;
+      }
+      i[1].grapple = true;
+      if (target.launched) launchedEver = true;
+    });
+    const hits = ofType(events, 'hit').filter((h) => h.target === 1);
+    expect(hits).toHaveLength(2);
+    for (const h of hits) expect(h.knockback).toBeLessThan(w.tuning.combat.knockOffSpeed);
+    expect(target.grapple.phase).toBe('latched');
+    expect(launchedEver).toBe(false);
+  });
+
+  it('a clash push merged with a light hit does not mark the bot launched', () => {
+    const w = makeWorld(['strider', 'strider']);
+    const v = w.bots[1];
+    addLaunch(w, v, new Vector3(14.5, 0, 0), NO_BOT, 'clash');
+    addLaunch(w, v, new Vector3(1, 0, 0), 0, 'hit');
+    expect(v.pendingLaunch.length()).toBeGreaterThan(w.tuning.combat.knockOffSpeed);
+    run(w, 1);
+    expect(v.hasPendingLaunch).toBe(false);
+    expect(v.launched).toBe(false);
+  });
+
+  it('a clash push merged into a waiting hit does not let a weaker hit take the kill credit', () => {
+    const w = makeWorld(['strider', 'strider', 'strider']);
+    const v = w.bots[2];
+    w.tick = 5;
+    addLaunch(w, v, new Vector3(18, 0, 0), 0, 'hit');
+    addLaunch(w, v, new Vector3(-14, 0, 0), NO_BOT, 'clash');
+    w.tick = 8;
+    addLaunch(w, v, new Vector3(0, 0, 6), 1, 'hit');
+    expect([v.lastHitBy, v.lastHitTick]).toEqual([0, 5]);
+  });
+});
+
+describe('a launch is spent once the bot runs on its own power', () => {
+  it('a launched bot that lands and runs stops being launched: a later push does not break a barrier', () => {
+    const w = makeWorld(['valkyrie', 'strider']);
+    placeBot(w, 1, [100, 1.5, 100]);
+    placeBot(w, 0, [0, 1.5, 60]);
+    run(w, 30);
+    addLaunch(w, w.bots[0], new Vector3(0, 4, -18), 1, 'hit');
+    run(w, 2, (_t, i) => i[0].move.set(0, 0, -1));
+    expect(w.bots[0].launched).toBe(true);
+    let tapped = false;
+    let launchedAtTap = true;
+    const events = run(w, 1200, (_t, i) => {
+      i[0].move.set(0, 0, -1);
+      const b = w.bots[0];
+      if (!tapped && b.pos.z < -56) {
+        tapped = true;
+        launchedAtTap = b.launched;
+        addLaunch(w, b, new Vector3(0, 0, -w.tuning.combat.clashPush), 1, 'clash');
+      }
+    });
+    expect(tapped).toBe(true);
+    expect(launchedAtTap).toBe(false);
+    expect(ofType(events, 'barrierBreak')).toHaveLength(0);
+  });
+
+  it('a launched bot that runs into a wall with the stick held stops instead of bouncing', () => {
+    const w = makeWorld(['valkyrie', 'strider']);
+    placeBot(w, 1, [100, 1.5, 100]);
+    placeBot(w, 0, [30, 1.5, 0]);
+    run(w, 30);
+    addLaunch(w, w.bots[0], new Vector3(18, 4, 0), 1, 'hit');
+    let minVx = Infinity;
+    let wallTick = -1;
+    run(w, 600, (_t, i) => {
+      i[0].move.set(1, 0, 0);
+      const b = w.bots[0];
+      if (b.pos.x > 55 && wallTick < 0) wallTick = w.tick;
+      if (wallTick > 0) minVx = Math.min(minVx, b.vel.x);
+    });
+    expect(wallTick).toBeGreaterThan(0);
+    expect(minVx).toBeGreaterThan(-1);
   });
 });

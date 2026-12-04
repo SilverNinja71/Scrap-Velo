@@ -162,15 +162,22 @@ export function updateRail(w: World, bot: Bot, jumpPressed: boolean, move: Vecto
   bot.pos.y += p.radius + 0.2;
   bot.vel.copy(railTan).multiplyScalar(bot.rail.speed);
   if (ended || jumpPressed || bot.overheat > 0) {
-    if (jumpPressed) {
-      bot.vel.y += t.railJumpOff;
-      // A jump is a dismount, so let the stick push it off to the side (scaled like a jet burst).
-      jumpSide.set(move.x, 0, move.z);
-      const amt = jumpSide.length();
-      if (amt > 0.05) bot.vel.addScaledVector(jumpSide, t.railJumpSide / Math.max(1, amt));
-    }
+    if (jumpPressed) railJumpOff(w, bot, move);
     detachRail(w, bot);
   }
+}
+
+/**
+ * The rail jump-off, free of heat: +railJumpOff up, and since a jump is a dismount the stick pushes it off
+ * to the side (scaled like a jet burst). Also used when jump and dodge are pressed on the same grinding
+ * tick (world.ts controlBot): the jump is still this jump-off, not an air jet burst.
+ */
+export function railJumpOff(w: World, bot: Bot, move: Vector3): void {
+  const t = w.tuning.heat;
+  bot.vel.y += t.railJumpOff;
+  jumpSide.set(move.x, 0, move.z);
+  const amt = jumpSide.length();
+  if (amt > 0.05) bot.vel.addScaledVector(jumpSide, t.railJumpSide / Math.max(1, amt));
 }
 
 /** Every way off a rail (jump, dodge, rail end, overheat, knock-off) comes here and locks that rail. */

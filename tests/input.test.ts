@@ -182,6 +182,37 @@ describe('browser shortcuts (ui-keys-ignore-modifiers)', () => {
     }
   });
 
+  it('a key first pressed under Ctrl works once Ctrl is released (its auto-repeat picks it up)', () => {
+    const c = makeClient();
+    let resets = 0;
+    c.input.onUiKey('KeyR', () => resets++);
+    c.dom.fire(c.dom.document.body, 'keydown', { code: 'ControlLeft', ctrlKey: true, repeat: false });
+    keydown(c, 'KeyW', { ctrlKey: true });
+    settle(c);
+    expect(c.sandbox.intents[0].move.length()).toBe(0); // the shortcut is left to the browser
+    c.dom.fire(c.dom.document.body, 'keyup', { code: 'ControlLeft' });
+    for (let i = 0; i < 4; i++) {
+      c.dom.fire(c.dom.document.body, 'keydown', { code: 'KeyW', repeat: true });
+      c.dom.fire(c.dom.document.body, 'keydown', { code: 'KeyR', repeat: true }); // a UI key never repeats
+      settle(c);
+    }
+    expect(c.sandbox.intents[0].move.length()).toBeGreaterThan(0.9);
+    expect(resets).toBe(0);
+  });
+
+  it('releasing Cmd releases held keys: macOS sends no keyup for a key let go while Cmd is down', () => {
+    const c = makeClient();
+    for (let i = 0; i < 120; i++) c.frame(1 / 60);
+    c.key('keydown', 'KeyW');
+    for (let i = 0; i < 30; i++) c.frame(1 / 60);
+    expect(c.sandbox.intents[0].move.length()).toBeGreaterThan(0.9);
+    c.dom.fire(c.dom.document.body, 'keydown', { code: 'MetaLeft', metaKey: true, repeat: false });
+    // W is let go here, but the browser sends no keyup for it.
+    c.dom.fire(c.dom.document.body, 'keyup', { code: 'MetaLeft' });
+    settle(c);
+    expect(c.sandbox.intents[0].move.length()).toBe(0);
+  });
+
   it('Shift is the dodge key, so Shift combinations still play, and plain keys still work', () => {
     const c = makeClient();
     let resets = 0;
