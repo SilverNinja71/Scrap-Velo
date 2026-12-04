@@ -33,6 +33,9 @@ const MAX_SPARKS = 900;
 const MAX_DEBRIS = 64;
 const MAX_RINGS = 6;
 
+const UP = new Vector3(0, 1, 0);
+const RING_AXIS = new Vector3(0, 0, 1);
+
 export class Fx {
   readonly group = new Group();
   private sparkPos = new Float32Array(MAX_SPARKS * 3);
@@ -53,6 +56,10 @@ export class Fx {
   private m = new Matrix4();
   private q = new Quaternion();
   private s = new Vector3(1, 1, 1);
+  // Scratch, so effects never allocate (per frame, per spark or per event).
+  private axis = new Vector3();
+  private back = new Vector3();
+  private color = new Color();
 
   constructor(private readonly world: World) {
     this.sparkGeo.setAttribute('position', new BufferAttribute(this.sparkPos, 3).setUsage(DynamicDrawUsage));
@@ -92,7 +99,10 @@ export class Fx {
   }
 
   burst(at: Vector3, dir: Vector3 | null, count: number, speed: number, color: number, spread = 0.6): void {
-    const c = new Color(color);
+    const c = this.color.setHex(color);
+    const pos = this.sparkPos;
+    const vel = this.sparkVel;
+    const col = this.sparkCol;
     for (let i = 0; i < count; i++) {
       const k = this.sparkHead;
       this.sparkHead = (this.sparkHead + 1) % MAX_SPARKS;
@@ -109,10 +119,17 @@ export class Fx {
       }
       const l = Math.hypot(vx, vy, vz) || 1;
       const sp = speed * (0.35 + Math.random() * 0.65);
-      this.sparkPos.set([at.x, at.y, at.z], k * 3);
-      this.sparkVel.set([(vx / l) * sp, (vy / l) * sp, (vz / l) * sp], k * 3);
+      const j = k * 3;
+      pos[j] = at.x;
+      pos[j + 1] = at.y;
+      pos[j + 2] = at.z;
+      vel[j] = (vx / l) * sp;
+      vel[j + 1] = (vy / l) * sp;
+      vel[j + 2] = (vz / l) * sp;
       const bright = 0.7 + Math.random() * 0.3;
-      this.sparkCol.set([c.r * bright, c.g * bright, c.b * bright], k * 3);
+      col[j] = c.r * bright;
+      col[j + 1] = c.g * bright;
+      col[j + 2] = c.b * bright;
       this.sparkLife[k] = 0.35 + Math.random() * 0.45;
     }
   }
@@ -121,7 +138,7 @@ export class Fx {
     const r = this.rings[this.ringHead];
     this.ringHead = (this.ringHead + 1) % MAX_RINGS;
     r.mesh.position.copy(at);
-    r.mesh.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), normal ?? new Vector3(0, 1, 0));
+    r.mesh.quaternion.setFromUnitVectors(RING_AXIS, normal ?? UP);
     r.life = 0.35;
     r.radius = radius;
     r.mesh.visible = true;
@@ -131,11 +148,13 @@ export class Fx {
     for (let i = 0; i < count; i++) {
       const k = this.debrisHead;
       this.debrisHead = (this.debrisHead + 1) % MAX_DEBRIS;
-      this.debrisPos[k].copy(at).add(new Vector3((Math.random() - 0.5) * 4, Math.random() * 2, (Math.random() - 0.5) * 4));
-      this.debrisVel[k]
-        .copy(dir)
-        .multiplyScalar(10 + Math.random() * 18)
-        .add(new Vector3((Math.random() - 0.5) * 10, Math.random() * 8, (Math.random() - 0.5) * 10));
+      this.debrisPos[k].set(at.x + (Math.random() - 0.5) * 4, at.y + Math.random() * 2, at.z + (Math.random() - 0.5) * 4);
+      const sp = 10 + Math.random() * 18;
+      this.debrisVel[k].set(
+        dir.x * sp + (Math.random() - 0.5) * 10,
+        dir.y * sp + Math.random() * 8,
+        dir.z * sp + (Math.random() - 0.5) * 10,
+      );
       this.debrisSpin[k].set(Math.random() * 10, Math.random() * 10, Math.random() * 10);
       this.debrisLife[k] = 2.5;
     }
@@ -161,8 +180,9 @@ export class Fx {
         this.ring(e.point, 3);
         break;
       case 'barrierBreak':
-        this.debrisBurst(e.point, e.normal.clone().negate(), 14);
-        this.burst(e.point, e.normal.clone().negate(), 80, 20, 0xffb050);
+        this.back.copy(e.normal).negate();
+        this.debrisBurst(e.point, this.back, 14);
+        this.burst(e.point, this.back, 80, 20, 0xffb050);
         break;
       case 'wallImpact':
         this.burst(e.point, e.normal, Math.min(60, e.speedMph * 0.6), 10, 0xffd090, 0.8);
@@ -171,10 +191,10 @@ export class Fx {
         this.burst(e.point, null, 12, 6, 0x9fe8ff);
         break;
       case 'coolantVent':
-        this.burst(this.world.bots[e.bot].pos, new Vector3(0, 1, 0), 50, 8, PALETTE.coolant, 0.9);
+        this.burst(this.world.bots[e.bot].pos, UP, 50, 8, PALETTE.coolant, 0.9);
         break;
       case 'overheat':
-        this.burst(this.world.bots[e.bot].pos, new Vector3(0, 1, 0), 40, 6, 0xff4020, 0.9);
+        this.burst(this.world.bots[e.bot].pos, UP, 40, 6, 0xff4020, 0.9);
         break;
       case 'ringOut':
         this.burst(e.point, null, 140, 30, 0xff8040);
@@ -222,14 +242,15 @@ export class Fx {
       this.debrisPos[i].addScaledVector(v, dt);
       this.debrisRot[i].addScaledVector(this.debrisSpin[i], dt);
       const r = this.debrisRot[i];
-      this.q.setFromAxisAngle(new Vector3(r.x, r.y, r.z).normalize(), r.length());
+      this.q.setFromAxisAngle(this.axis.copy(r).normalize(), r.length());
       this.s.setScalar(this.debrisLife[i] > 0 ? Math.min(1, this.debrisLife[i]) : 0);
       this.m.compose(this.debrisPos[i], this.q, this.s);
       this.debris.setMatrixAt(i, this.m);
     }
     if (debrisDirty) this.debris.instanceMatrix.needsUpdate = true;
 
-    for (const r of this.rings) {
+    for (let i = 0; i < MAX_RINGS; i++) {
+      const r = this.rings[i];
       if (r.life <= 0) continue;
       r.life -= dt;
       const t = 1 - Math.max(0, r.life) / 0.35;

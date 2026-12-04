@@ -130,6 +130,11 @@ export class ArenaView {
     }
   }
 
+  /** Debug: whether collider wireframes are showing. */
+  get wireframeVisible(): boolean {
+    return this.wire?.visible ?? false;
+  }
+
   /** Debug: collider wireframes. */
   setWireframe(on: boolean): void {
     if (on && !this.wire) {

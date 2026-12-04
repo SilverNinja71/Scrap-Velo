@@ -32,6 +32,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #141821; col
 .hud-chips { display: flex; gap: 6px; margin-top: 10px; }
 .chip { font-size: 10px; font-weight: 800; letter-spacing: 0.12em; padding: 3px 7px; background: rgba(0, 0, 0, 0.5); color: rgba(255, 255, 255, 0.45); border: 1px solid rgba(255, 255, 255, 0.15); }
 .chip.ready { color: var(--white); border-color: rgba(70, 230, 255, 0.6); }
+.chip.emp.ready { border-color: var(--orange); background: rgba(255, 106, 19, 0.3); }
 
 .hud-speed { position: absolute; right: 32px; bottom: 24px; text-align: right; }
 .hud-speed-num { font-size: 56px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -43,6 +44,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #141821; col
 .reticle::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; background: var(--white); border-radius: 50%; }
 .reticle.on { border-color: var(--cyan); }
 .reticle.on.bot { border-color: #ff5a3a; }
+/* Grapple cooling down or winch stunned: a press now is queued (fires when it ends), or dropped while stunned. */
+.reticle.cooling { opacity: 0.35; }
+.reticle.queued { opacity: 0.75; }
+.reticle.queued::before { content: 'QUEUED'; position: absolute; left: 50%; top: 26px; translate: -50% 0; font-size: 9px; font-weight: 800; letter-spacing: 0.2em; color: var(--cyan); white-space: nowrap; }
 .snap { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 2px solid var(--cyan); transform-origin: center; rotate: 45deg; }
 .snap.bot { border-color: #ff5a3a; }
 .snap.surface { border-color: rgba(255, 255, 255, 0.7); width: 10px; height: 10px; left: -5px; top: -5px; }
@@ -52,7 +57,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #141821; col
 .botlabel b { margin-left: 6px; font-size: 14px; }
 .chevron { position: absolute; left: -14px; top: -10px; width: 0; height: 0; border-top: 10px solid transparent; border-bottom: 10px solid transparent; border-left: 22px solid #ff3b2f; filter: drop-shadow(0 0 6px #ff3b2f); }
 
-.callout { position: absolute; left: 0; top: 0; font-weight: 900; font-size: 18px; white-space: nowrap; text-shadow: 0 2px 0 #000; color: #ffd166; }
+.callout { position: absolute; left: 0; top: 0; translate: -50% -50%; font-weight: 900; font-size: 18px; white-space: nowrap; text-shadow: 0 2px 0 #000; color: #ffd166; }
 .callout.big { font-size: 28px; color: var(--orange); }
 .callout.small { font-size: 13px; color: rgba(255, 255, 255, 0.7); }
 .callout.cool { color: var(--cyan); font-size: 22px; }

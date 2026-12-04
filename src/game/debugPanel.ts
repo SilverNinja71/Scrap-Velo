@@ -1,50 +1,89 @@
 import type { InputManager } from '../input/inputManager';
 import type { ArenaView } from '../render/arenaView';
-import type { CameraRig } from '../render/cameraRig';
+import { CAMERA_DEFAULTS, type CameraRig, type CameraTuning } from '../render/cameraRig';
 import { ARCHETYPES, ARCHETYPE_IDS, type ArchetypeId } from '../sim/archetypes';
 import { defaultTuning } from '../sim/tuning';
 import { DUMMY_BEHAVIORS, type Sandbox } from './sandbox';
+
+/**
+ * Chassis profiles as shipped. Taken when this module loads: main.ts imports
+ * it statically at startup, before the panel (the only thing that edits
+ * ARCHETYPES) can open, so a later edit can never leak into the "defaults".
+ */
+const ARCHETYPE_DEFAULTS = structuredClone(ARCHETYPES);
 
 export interface DebugTargets {
   sandbox: Sandbox;
   rig: CameraRig;
   input: InputManager;
   arenaView: ArenaView;
+  /** The player's chassis switch shared with the 1/2/3 keys: sim, bot model and feed. */
+  setChassis: (a: ArchetypeId) => void;
+  getShadows: () => boolean;
   setShadows: (on: boolean) => void;
   sim: { timeScale: number };
+}
+
+function cameraTuning(rig: CameraRig): CameraTuning {
+  return { fovMin: rig.fovMin, fovMax: rig.fovMax, baseDistance: rig.baseDistance, lockStrength: rig.lockStrength };
 }
 
 /**
  * Live tuning panel (lil-gui, loaded only when opened so it never touches the
  * first-frame budget). Every Section 1 number worth feeling out is here.
+ * "Copy tuning JSON" exports `{ tuning, archetypes, camera }`; "Restore
+ * default tuning" resets the same three. Player preferences (sensitivity,
+ * invert) are left alone by both.
  */
 export async function openDebugPanel(t: DebugTargets) {
   const { default: GUI } = await import('lil-gui');
   const gui = new GUI({ title: 'Scrap-Velo · Section 1 tuning', width: 320 });
   const tuning = t.sandbox.world.tuning;
+  const player = () => t.sandbox.world.bots[t.sandbox.playerId];
 
+  // Accessors bind the chassis and toggles to live state, so the panel is
+  // right when reopened and the chassis follows the 1/2/3 keys (.listen()).
   const session = {
-    player: t.sandbox.world.bots[0].archetype as ArchetypeId,
+    get player(): ArchetypeId {
+      return player().archetype;
+    },
+    set player(a: ArchetypeId) {
+      t.setChassis(a);
+    },
     dummyBehavior: t.sandbox.behavior,
     dummyInstability: 0,
-    shadows: true,
-    colliders: false,
+    get shadows(): boolean {
+      return t.getShadows();
+    },
+    set shadows(on: boolean) {
+      t.setShadows(on);
+    },
+    get colliders(): boolean {
+      return t.arenaView.wireframeVisible;
+    },
+    set colliders(on: boolean) {
+      t.arenaView.setWireframe(on);
+    },
     reset: () => t.sandbox.resetAll(),
     resetTuning: () => {
-      // Copy group by group: the GUI is bound to the existing nested objects.
+      // Copy into the existing objects: the GUI controllers and profileOf() hold them.
       const fresh = defaultTuning();
       for (const k of Object.keys(fresh) as (keyof typeof fresh)[]) Object.assign(tuning[k], fresh[k]);
+      for (const id of ARCHETYPE_IDS) Object.assign(ARCHETYPES[id], ARCHETYPE_DEFAULTS[id]);
+      Object.assign(t.rig, CAMERA_DEFAULTS);
       gui.controllersRecursive().forEach((c) => c.updateDisplay());
     },
-    copyTuning: () => void navigator.clipboard?.writeText(JSON.stringify(tuning, null, 2)),
+    copyTuning: () =>
+      void navigator.clipboard?.writeText(JSON.stringify({ tuning, archetypes: ARCHETYPES, camera: cameraTuning(t.rig) }, null, 2)),
   };
   const s = gui.addFolder('Sandbox');
-  s.add(session, 'player', ARCHETYPE_IDS).name('Your chassis').onChange((a: ArchetypeId) => t.sandbox.setPlayerArchetype(a));
+  // Never setValue() this from code: lil-gui would re-run the chassis switch.
+  s.add(session, 'player', ARCHETYPE_IDS).name('Your chassis').listen();
   s.add(session, 'dummyBehavior', DUMMY_BEHAVIORS).name('Dummy behaviour').onChange((b: typeof t.sandbox.behavior) => (t.sandbox.behavior = b));
   s.add(session, 'dummyInstability', 0, 300, 1).name('Set dummy Instability %').onFinishChange((v: number) => t.sandbox.setDummyInstability(v));
   s.add(t.sim, 'timeScale', 0.05, 1.5, 0.05).name('Time scale');
-  s.add(session, 'shadows').onChange(t.setShadows);
-  s.add(session, 'colliders').name('Show colliders').onChange((v: boolean) => t.arenaView.setWireframe(v));
+  s.add(session, 'shadows');
+  s.add(session, 'colliders').name('Show colliders');
   s.add(session, 'reset').name('Reset bots & barriers (R)');
   s.add(session, 'copyTuning').name('Copy tuning JSON');
   s.add(session, 'resetTuning').name('Restore default tuning');

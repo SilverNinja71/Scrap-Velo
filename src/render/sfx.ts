@@ -11,10 +11,15 @@ export class Sfx {
   private noise: AudioBuffer | null = null;
   volume = 0.5;
 
-  /** Must be called from a user gesture. */
+  /**
+   * Must be called from a user gesture (keydown, pointerdown, click; a
+   * gamepad button is not one). Cheap and idempotent, so the shell calls it on
+   * every gesture: it makes the one context, or resumes it if the browser or
+   * OS suspended it.
+   */
   unlock(): void {
     if (this.ctx) {
-      void this.ctx.resume();
+      if (this.ctx.state !== 'running') void this.ctx.resume();
       return;
     }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -30,6 +35,11 @@ export class Sfx {
     this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  /** Sound is playing: a context exists and is running. */
+  get unlocked(): boolean {
+    return this.ctx?.state === 'running';
   }
 
   setVolume(v: number): void {

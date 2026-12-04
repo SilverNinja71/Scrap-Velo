@@ -1,56 +1,197 @@
 import { Vector3, type PerspectiveCamera } from 'three';
+import { CONTROL_HINTS } from '../input/bindings';
 import { ARCHETYPES } from '../sim/archetypes';
+import type { Bot, GrappleState } from '../sim/bot';
 import { NO_BOT, toMph } from '../sim/constants';
 import type { SimEvent } from '../sim/events';
-import type { GrappleTarget } from '../sim/grapple';
+import { isTetheredByEnemy, type GrappleTarget, type GrappleTargetKind } from '../sim/grapple';
 import type { World } from '../sim/world';
-import { CONTROL_HINTS } from '../input/bindings';
+
+/**
+ * A HUD element that remembers what it last wrote and skips writes that would
+ * change nothing. Rewriting the same value still costs: textContent replaces
+ * the text node, and any write invalidates style and layout for the frame.
+ * Numbers are compared before any string is built, so a steady frame neither
+ * touches the DOM nor allocates.
+ */
+class El {
+  private txt: string | null = null;
+  private key = NaN;
+  private pre = '';
+  private suf = '';
+  private cls: string | null = null;
+  private flags: Record<string, boolean> = {};
+  private styles: Record<string, string> = {};
+  private nums: Record<string, number> = {};
+  private x = NaN;
+  private y = NaN;
+  private turn = NaN;
+
+  /** `via`: position with the `translate` property (composes with a stylesheet `rotate`) or with `transform`. */
+  constructor(
+    readonly node: HTMLElement,
+    private readonly via: 'translate' | 'transform' = 'transform',
+  ) {}
+
+  static create(tag: string, cls: string, parent: HTMLElement, text?: string, via?: 'translate' | 'transform'): El {
+    const e = new El(document.createElement(tag), via);
+    if (cls) e.className(cls);
+    if (text !== undefined) e.text(text);
+    parent.appendChild(e.node);
+    return e;
+  }
+
+  text(v: string): void {
+    this.key = NaN;
+    if (v === this.txt) return;
+    this.txt = v;
+    this.node.textContent = v;
+  }
+
+  /** Shows `prefix + v.toFixed(digits) + suffix`; the string is only built when the shown value changes. */
+  num(v: number, digits: number, prefix = '', suffix = ''): void {
+    const scale = POW10[digits];
+    const k = Math.round(v * scale);
+    if (k === this.key && prefix === this.pre && suffix === this.suf) return;
+    this.key = k;
+    this.pre = prefix;
+    this.suf = suffix;
+    this.txt = `${prefix}${(k / scale).toFixed(digits)}${suffix}`;
+    this.node.textContent = this.txt;
+  }
+
+  className(v: string): void {
+    if (v === this.cls) return;
+    this.cls = v;
+    this.node.className = v;
+  }
+
+  /** classList.toggle for elements whose class string is otherwise fixed. */
+  toggle(cls: string, on: boolean): void {
+    if (this.flags[cls] === on) return;
+    this.flags[cls] = on;
+    this.node.classList.toggle(cls, on);
+  }
+
+  style(prop: string, v: string): void {
+    if (this.styles[prop] === v) return;
+    this.styles[prop] = v;
+    this.node.style.setProperty(prop, v);
+  }
+
+  styleNum(prop: string, v: number, digits: number, unit = ''): void {
+    const scale = POW10[digits];
+    const k = Math.round(v * scale);
+    if (this.nums[prop] === k) return;
+    this.nums[prop] = k;
+    this.node.style.setProperty(prop, `${(k / scale).toFixed(digits)}${unit}`);
+  }
+
+  show(on: boolean): void {
+    this.style('display', on ? '' : 'none');
+  }
+
+  /** Screen position in CSS px (to 0.1 px), plus an optional turn in radians. */
+  moveTo(x: number, y: number, turn = 0): void {
+    x = Math.round(x * 10) / 10;
+    y = Math.round(y * 10) / 10;
+    if (x === this.x && y === this.y && turn === this.turn) return;
+    this.x = x;
+    this.y = y;
+    this.turn = turn;
+    if (this.via === 'translate') this.node.style.translate = `${x}px ${y}px`;
+    else this.node.style.transform = turn ? `translate(${x}px, ${y}px) rotate(${turn}rad)` : `translate(${x}px, ${y}px)`;
+  }
+}
+
+const POW10 = [1, 10, 100, 1000];
+
+interface Label {
+  root: El;
+  name: El;
+  pct: El;
+}
+
+interface Callout {
+  el: El;
+  pos: Vector3;
+  life: number;
+}
+
+// Class strings by state, so the per-frame path picks one instead of building it.
+const CUES = ['', ' cooling', ' queued'];
+const RETICLE: Record<GrappleTargetKind | 'none', string[]> = {
+  none: CUES.map((c) => `reticle${c}`),
+  bot: CUES.map((c) => `reticle on bot${c}`),
+  anchor: CUES.map((c) => `reticle on anchor${c}`),
+  surface: CUES.map((c) => `reticle on surface${c}`),
+};
+const SNAP: Record<GrappleTargetKind, string> = { bot: 'snap bot', anchor: 'snap anchor', surface: 'snap surface' };
+
+const instColor = (i: number) => (i >= 150 ? '#ff3b2f' : i >= 100 ? '#ff8a2a' : i >= 50 ? '#ffd166' : '#f2f1ec');
+const labelColor = (i: number) => (i >= 150 ? '#ff3b2f' : i >= 100 ? '#ff8a2a' : i >= 50 ? '#ffd166' : '#fff');
 
 /**
  * Minimal diegetic-leaning HUD (Overview §8): Instability % in a corner, heat
  * bar, speed, magnetic reticle, cooldown chips, hit callouts and off-screen
  * threat chevrons for rivals diving in above 60 mph. Plain DOM: cheap, crisp
- * at any resolution, no font downloads.
+ * at any resolution, no font downloads. Every per-frame write goes through
+ * El, so only values that changed reach the DOM.
  */
 export class Hud {
   private root: HTMLElement;
-  private inst: HTMLElement;
-  private instStage: HTMLElement;
-  private heatFill: HTMLElement;
-  private heatLabel: HTMLElement;
-  private speed: HTMLElement;
-  private speedTag: HTMLElement;
-  private chips: Record<string, HTMLElement> = {};
-  private reticle: HTMLElement;
-  private snap: HTMLElement;
+  private inst: El;
+  private instStage: El;
+  private heatFill: El;
+  private heatLabel: El;
+  private speed: El;
+  private speedTag: El;
+  /** LB: parry, or EMP while an enemy cable is on you (one button, one chip). */
+  private defence: El;
+  private dodge: El;
+  private winch: El;
+  private counter: El;
+  private reticle: El;
+  private snap: El;
   private feed: HTMLElement;
   private help: HTMLElement;
-  private lockMark: HTMLElement;
-  private labels: HTMLElement[] = [];
-  private chevrons: HTMLElement[] = [];
-  private callouts: { el: HTMLElement; pos: Vector3; life: number }[] = [];
+  private lockMark: El;
+  private labels: Label[] = [];
+  private chevrons: El[] = [];
+  private callouts: Callout[] = [];
   private v = new Vector3();
   private v2 = new Vector3();
+  /** project()'s result, in CSS px. */
+  private px = 0;
+  private py = 0;
 
   constructor(parent: HTMLElement) {
     this.root = el('div', 'hud', parent);
     const status = el('div', 'hud-status', this.root);
-    this.inst = el('div', 'hud-inst', status);
-    this.instStage = el('div', 'hud-inst-stage', status);
+    this.inst = El.create('div', 'hud-inst', status);
+    this.instStage = El.create('div', 'hud-inst-stage', status);
     const heat = el('div', 'hud-heat', status);
-    this.heatLabel = el('div', 'hud-heat-label', heat);
-    this.heatFill = el('div', 'hud-heat-fill', el('div', 'hud-heat-bar', heat));
+    this.heatLabel = El.create('div', 'hud-heat-label', heat);
+    this.heatFill = El.create('div', 'hud-heat-fill', el('div', 'hud-heat-bar', heat));
     const chipRow = el('div', 'hud-chips', status);
-    for (const k of ['PARRY', 'EMP', 'DODGE', 'WINCH', 'COUNTER']) this.chips[k] = el('div', 'chip', chipRow, k);
+    this.defence = El.create('div', 'chip', chipRow, 'PARRY');
+    this.dodge = El.create('div', 'chip', chipRow, 'DODGE');
+    this.winch = El.create('div', 'chip', chipRow, 'WINCH');
+    this.counter = El.create('div', 'chip ready', chipRow, 'COUNTER-GRAPPLE!');
+    this.counter.show(false);
 
     const spd = el('div', 'hud-speed', this.root);
-    this.speed = el('div', 'hud-speed-num', spd);
+    this.speed = El.create('div', 'hud-speed-num', spd);
     el('div', 'hud-speed-unit', spd, 'MPH');
-    this.speedTag = el('div', 'hud-speed-tag', spd);
+    this.speedTag = El.create('div', 'hud-speed-tag', spd);
 
-    this.reticle = el('div', 'reticle', this.root);
-    this.snap = el('div', 'snap', this.root);
-    this.lockMark = el('div', 'lockmark', this.root);
+    this.reticle = El.create('div', 'reticle', this.root);
+    // The diamond's 45° turn is the stylesheet's `rotate`, so its position must
+    // go in `translate`: an inline transform would be turned with it.
+    this.snap = El.create('div', 'snap', this.root, undefined, 'translate');
+    this.snap.show(false);
+    this.lockMark = El.create('div', 'lockmark', this.root);
+    this.lockMark.show(false);
     this.feed = el('div', 'feed', this.root);
 
     this.help = el('div', 'help', this.root);
@@ -95,7 +236,8 @@ export class Hud {
   }
 
   private callout(pos: Vector3, text: string, cls: string): void {
-    const c = el('div', `callout ${cls}`, this.root, text);
+    const c = El.create('div', cls ? `callout ${cls}` : 'callout', this.root, text);
+    c.show(false); // placed by the next update()
     this.callouts.push({ el: c, pos: pos.clone(), life: 1.1 });
   }
 
@@ -111,103 +253,133 @@ export class Hud {
     const h = window.innerHeight;
 
     const inst = Math.round(bot.instability);
-    this.inst.textContent = `${inst}%`;
-    this.inst.style.color = inst >= 150 ? '#ff3b2f' : inst >= 100 ? '#ff8a2a' : inst >= 50 ? '#ffd166' : '#f2f1ec';
-    this.instStage.textContent = inst >= 150 ? 'CRITICAL · ONE HIT FROM RING-OUT' : inst >= 100 ? 'CORE EXPOSED' : inst >= 50 ? 'ARMOR SHEARED' : 'CHASSIS STABLE';
+    this.inst.num(inst, 0, '', '%');
+    this.inst.style('color', instColor(inst));
+    this.instStage.text(inst >= 150 ? 'CRITICAL · ONE HIT FROM RING-OUT' : inst >= 100 ? 'CORE EXPOSED' : inst >= 50 ? 'ARMOR SHEARED' : 'CHASSIS STABLE');
 
     const heat = bot.heat;
-    this.heatFill.style.width = `${heat}%`;
-    this.heatFill.style.background = bot.overheat > 0 ? '#ff2a1a' : heat < 50 ? '#46e6ff' : heat < 80 ? '#ffb020' : '#ff4a2a';
-    this.heatLabel.textContent = bot.overheat > 0 ? `OVERHEAT ${bot.overheat.toFixed(1)}s` : `HEAT ${Math.round(heat)}%`;
-    this.heatLabel.classList.toggle('flash', bot.overheat > 0 || heat > 85);
+    this.heatFill.styleNum('width', heat, 1, '%');
+    this.heatFill.style('background', bot.overheat > 0 ? '#ff2a1a' : heat < 50 ? '#46e6ff' : heat < 80 ? '#ffb020' : '#ff4a2a');
+    if (bot.overheat > 0) this.heatLabel.num(bot.overheat, 1, 'OVERHEAT ', 's');
+    else this.heatLabel.num(heat, 0, 'HEAT ', '%');
+    this.heatLabel.toggle('flash', bot.overheat > 0 || heat > 85);
 
     const mph = toMph(bot.vel.length());
-    this.speed.textContent = `${Math.round(mph)}`;
-    this.speed.classList.toggle('fast', mph >= 80);
-    this.speedTag.textContent =
-      bot.rail.id >= 0 ? 'RAIL GRIND' : bot.grapple.slingshot > 0 ? 'SLINGSHOT' : bot.grapple.phase === 'latched' ? 'TETHERED' : bot.inForge ? 'FORGE BOOST' : '';
+    this.speed.num(mph, 0);
+    this.speed.toggle('fast', mph >= 80);
+    this.speedTag.text(
+      bot.rail.id >= 0 ? 'RAIL GRIND' : bot.grapple.slingshot > 0 ? 'SLINGSHOT' : bot.grapple.phase === 'latched' ? 'TETHERED' : bot.inForge ? 'FORGE BOOST' : '',
+    );
 
-    const chip = (k: string, ready: boolean, label: string) => {
-      this.chips[k].textContent = label;
-      this.chips[k].classList.toggle('ready', ready);
-    };
-    chip('PARRY', bot.parryCooldown <= 0, bot.parryTimer > 0 ? 'PARRY ●' : bot.parryCooldown > 0 ? `PARRY ${bot.parryCooldown.toFixed(1)}` : 'PARRY');
-    chip('EMP', bot.empCooldown <= 0, bot.empCooldown > 0 ? `EMP ${bot.empCooldown.toFixed(1)}` : 'EMP');
-    chip('DODGE', bot.dodgeCooldown <= 0 && bot.overheat <= 0, 'DODGE');
-    chip('WINCH', bot.grapple.winchStun <= 0, bot.grapple.winchStun > 0 ? `WINCH STUN ${bot.grapple.winchStun.toFixed(1)}` : 'WINCH');
-    this.chips.COUNTER.style.display = bot.counterTimer > 0 ? '' : 'none';
-    chip('COUNTER', true, 'COUNTER-GRAPPLE!');
+    this.updateChips(world, bot);
 
-    // Magnetic reticle.
-    this.reticle.className = `reticle ${target ? `on ${target.kind}` : ''}`;
-    if (target) {
-      const p = this.project(target.kind === 'bot' ? renderPos(target.bot) : target.point, camera, w, h);
-      this.snap.style.display = p ? '' : 'none';
-      if (p) {
-        this.snap.style.transform = `translate(${p.x}px, ${p.y}px)`;
-        this.snap.className = `snap ${target.kind}`;
-      }
-    } else this.snap.style.display = 'none';
+    // Magnetic reticle, dimmed while the grapple cannot fire yet. A press in
+    // the cooldown is kept and fires when it ends (Section 2.1's `queued`).
+    const g = bot.grapple as GrappleState & { queued?: boolean };
+    const cue = g.winchStun > 0 || g.cooldown > 0 ? (g.queued ? 2 : 1) : 0;
+    this.reticle.className(RETICLE[target ? target.kind : 'none'][cue]);
+    if (target && this.project(target.kind === 'bot' ? renderPos(target.bot) : target.point, camera, w, h)) {
+      this.snap.className(SNAP[target.kind]);
+      this.snap.moveTo(this.px, this.py);
+      this.snap.show(true);
+    } else this.snap.show(false);
 
-    if (lockTarget !== NO_BOT && !world.bots[lockTarget].out) {
-      const p = this.project(renderPos(lockTarget), camera, w, h);
-      this.lockMark.style.display = p ? '' : 'none';
-      if (p) this.lockMark.style.transform = `translate(${p.x}px, ${p.y}px)`;
-    } else this.lockMark.style.display = 'none';
+    if (lockTarget !== NO_BOT && !world.bots[lockTarget].out && this.project(renderPos(lockTarget), camera, w, h)) {
+      this.lockMark.moveTo(this.px, this.py);
+      this.lockMark.show(true);
+    } else this.lockMark.show(false);
 
     // Rival labels and off-screen threat chevrons.
     let li = 0;
     let ci = 0;
-    for (const o of world.bots) {
+    const bots = world.bots;
+    for (let i = 0; i < bots.length; i++) {
+      const o = bots[i];
       if (o.id === playerId || o.out) continue;
-      const rp = renderPos(o.id);
-      this.v.copy(rp);
+      this.v.copy(renderPos(o.id));
       this.v.y += 2.4;
-      const p = this.project(this.v, camera, w, h);
-      if (p) {
-        const label = this.labels[li] ?? (this.labels[li] = el('div', 'botlabel', this.root));
-        label.style.display = '';
-        label.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      if (this.project(this.v, camera, w, h)) {
+        const label = this.labels[li] ?? (this.labels[li] = this.makeLabel());
+        label.root.moveTo(this.px, this.py);
+        label.root.show(true);
+        label.name.text(ARCHETYPES[o.archetype].displayName);
         const oi = Math.round(o.instability);
-        label.innerHTML = `${ARCHETYPES[o.archetype].displayName}<b style="color:${oi >= 150 ? '#ff3b2f' : oi >= 100 ? '#ff8a2a' : oi >= 50 ? '#ffd166' : '#fff'}">${oi}%</b>`;
+        label.pct.num(oi, 0, '', '%');
+        label.pct.style('color', labelColor(oi));
         li++;
       } else {
         this.v.subVectors(o.pos, bot.pos).normalize();
         this.v2.subVectors(o.vel, bot.vel);
         const closing = -this.v.dot(this.v2);
         if (toMph(closing) > 60) {
-          const chev = this.chevrons[ci] ?? (this.chevrons[ci] = el('div', 'chevron', this.root));
+          const chev = this.chevrons[ci] ?? (this.chevrons[ci] = El.create('div', 'chevron', this.root));
           const ang = this.screenAngle(o.pos, camera);
-          const rx = w / 2 + Math.cos(ang) * (w / 2 - 40);
-          const ry = h / 2 + Math.sin(ang) * (h / 2 - 40);
-          chev.style.display = '';
-          chev.style.transform = `translate(${rx}px, ${ry}px) rotate(${ang}rad)`;
+          chev.moveTo(w / 2 + Math.cos(ang) * (w / 2 - 40), h / 2 + Math.sin(ang) * (h / 2 - 40), ang);
+          chev.show(true);
           ci++;
         }
       }
     }
-    for (; li < this.labels.length; li++) this.labels[li].style.display = 'none';
-    for (; ci < this.chevrons.length; ci++) this.chevrons[ci].style.display = 'none';
+    for (; li < this.labels.length; li++) this.labels[li].root.show(false);
+    for (; ci < this.chevrons.length; ci++) this.chevrons[ci].show(false);
 
-    for (const c of this.callouts) {
+    // Callouts rise and fade; finished ones leave the DOM (compacted in place).
+    let n = 0;
+    for (let i = 0; i < this.callouts.length; i++) {
+      const c = this.callouts[i];
       c.life -= dt;
       c.pos.y += dt * 1.5;
-      const p = this.project(c.pos, camera, w, h);
-      if (!p || c.life <= 0) {
-        c.el.style.display = 'none';
-      } else {
-        c.el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
-        c.el.style.opacity = `${Math.min(1, c.life * 2)}`;
-      }
-      if (c.life <= 0) c.el.remove();
+      if (c.life > 0 && this.project(c.pos, camera, w, h)) {
+        c.el.moveTo(this.px, this.py);
+        c.el.styleNum('opacity', Math.min(1, c.life * 2), 2);
+        c.el.show(true);
+      } else c.el.show(false);
+      if (c.life > 0) this.callouts[n++] = c;
+      else c.el.node.remove();
     }
-    this.callouts = this.callouts.filter((c) => c.life > 0);
+    this.callouts.length = n;
   }
 
-  private project(p: Vector3, camera: PerspectiveCamera, w: number, h: number): { x: number; y: number } | null {
-    this.v.copy(p).project(camera);
-    if (this.v.z > 1 || this.v.x < -1.05 || this.v.x > 1.05 || this.v.y < -1.05 || this.v.y > 1.05) return null;
-    return { x: (this.v.x * 0.5 + 0.5) * w, y: (-this.v.y * 0.5 + 0.5) * h };
+  /**
+   * LB is one button: an EMP while an enemy cable is on you and the EMP is
+   * ready, otherwise a parry (combat.pressDefense, decision S1.11). The chip
+   * shows whichever it is now, with that move's own readiness.
+   */
+  private updateChips(world: World, bot: Bot): void {
+    const d = this.defence;
+    if (bot.empCooldown <= 0 && isTetheredByEnemy(world, bot)) {
+      d.text('EMP');
+      d.className('chip emp ready');
+    } else if (bot.parryTimer > 0) {
+      d.text('PARRY ●');
+      d.className('chip ready');
+    } else if (bot.parryCooldown > 0) {
+      d.num(bot.parryCooldown, 1, 'PARRY ');
+      d.className('chip');
+    } else {
+      d.text('PARRY');
+      d.className('chip ready');
+    }
+    this.dodge.className(bot.dodgeCooldown <= 0 && bot.overheat <= 0 ? 'chip ready' : 'chip');
+    const stun = bot.grapple.winchStun;
+    if (stun > 0) this.winch.num(stun, 1, 'WINCH STUN ');
+    else this.winch.text('WINCH');
+    this.winch.className(stun > 0 ? 'chip' : 'chip ready');
+    this.counter.show(bot.counterTimer > 0);
+  }
+
+  private makeLabel(): Label {
+    const root = El.create('div', 'botlabel', this.root);
+    return { root, name: El.create('span', '', root.node), pct: El.create('b', '', root.node) };
+  }
+
+  /** Projects to CSS px in `px`/`py`; false when behind the camera or off screen. */
+  private project(p: Vector3, camera: PerspectiveCamera, w: number, h: number): boolean {
+    const v = this.v.copy(p).project(camera);
+    if (v.z > 1 || v.x < -1.05 || v.x > 1.05 || v.y < -1.05 || v.y > 1.05) return false;
+    this.px = (v.x * 0.5 + 0.5) * w;
+    this.py = (-v.y * 0.5 + 0.5) * h;
+    return true;
   }
 
   private screenAngle(p: Vector3, camera: PerspectiveCamera): number {

@@ -3,16 +3,17 @@ import './style.css';
 import { openDebugPanel } from './game/debugPanel';
 import { PlayerController } from './game/playerController';
 import { Sandbox } from './game/sandbox';
+import { wireShell } from './game/shell';
+import { SimLoop } from './game/simLoop';
 import { InputManager } from './input/inputManager';
 import { ArenaView } from './render/arenaView';
-import { BotView } from './render/botView';
+import { BotViews } from './render/botViews';
 import { CameraRig } from './render/cameraRig';
 import { Fx } from './render/fx';
 import { Hud } from './render/hud';
-import { createScene } from './render/scene';
+import { createScene, fitRenderer, refitIfPixelRatioChanged } from './render/scene';
 import { Sfx } from './render/sfx';
 import type { ArchetypeId } from './sim/archetypes';
-import { DT } from './sim/constants';
 import type { SimEvent } from './sim/events';
 
 /**
@@ -29,32 +30,29 @@ const rig = new CameraRig(window.innerWidth / window.innerHeight);
 rig.yaw = world.bots[playerId].yaw;
 const input = new InputManager(renderer.domElement);
 const controller = new PlayerController(world, playerId, rig);
+const loop = new SimLoop(input, rig, controller, sandbox);
 const hud = new Hud(app);
 const sfx = new Sfx();
 const fx = new Fx(world);
 const arenaView = new ArenaView(world);
 scene.add(arenaView.group, fx.group);
 
-let views: BotView[] = [];
-function syncViews(): void {
-  // Rebuild a view when a bot's chassis changes.
-  world.bots.forEach((b, i) => {
-    if (views[i] && views[i].archetypeId === b.archetype) return;
-    views[i]?.dispose(scene);
-    views[i] = new BotView(b);
-    views[i].addTo(scene);
-  });
-}
-syncViews();
-const renderPosOf = (id: number) => views[id]?.renderPos ?? world.bots[id].pos;
+const views = new BotViews(world, scene);
+views.sync();
+const renderPosOf = views.renderPosOf;
 
 const frameEvents: SimEvent[] = [];
 world.on((e) => frameEvents.push(e));
 
-const sim = { timeScale: 1 };
-let accumulator = 0;
 let last = performance.now();
 let debugGui: { destroy(): void } | null = null;
+
+/** The player's chassis switch, for the 1/2/3 keys and the tuning panel alike: sim, model, feed. */
+function setChassis(arch: ArchetypeId): void {
+  sandbox.setPlayerArchetype(arch);
+  views.sync();
+  hud.pushFeed(`Chassis: ${arch.toUpperCase()}`);
+}
 
 // Shell keys.
 input.onUiKey('KeyH', () => hud.toggleHelp());
@@ -70,7 +68,9 @@ input.onUiKey('Backquote', async () => {
     rig,
     input,
     arenaView,
-    sim,
+    sim: loop,
+    setChassis,
+    getShadows: () => renderer.shadowMap.enabled,
     setShadows: (on) => {
       renderer.shadowMap.enabled = on;
       sun.castShadow = on;
@@ -82,35 +82,11 @@ const chassisKeys: [string, ArchetypeId][] = [
   ['Digit2', 'strider'],
   ['Digit3', 'anvil'],
 ];
-for (const [code, arch] of chassisKeys) {
-  input.onUiKey(code, () => {
-    sandbox.setPlayerArchetype(arch);
-    syncViews();
-    hud.pushFeed(`Chassis: ${arch.toUpperCase()}`);
-  });
-}
+for (const [code, arch] of chassisKeys) input.onUiKey(code, () => setChassis(arch));
 
-const overlay = document.getElementById('start')!;
-renderer.domElement.addEventListener('click', () => sfx.unlock());
-overlay.addEventListener('click', () => {
-  sfx.unlock();
-  input.requestPointerLock();
-});
-document.addEventListener('pointerlockchange', () => {
-  overlay.classList.toggle('hidden', input.pointerLocked);
-  if (input.pointerLocked) hud.toggleHelp(false);
-});
-window.addEventListener('gamepadconnected', () => {
-  overlay.classList.add('hidden');
-  hud.pushFeed('Controller connected');
-});
+wireShell({ overlay: document.getElementById('start')!, input, hud, sfx });
 
-function onResize(): void {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  rig.camera.aspect = window.innerWidth / window.innerHeight;
-  rig.camera.updateProjectionMatrix();
-}
-window.addEventListener('resize', onResize);
+window.addEventListener('resize', () => fitRenderer(renderer, rig.camera));
 
 const involved = (...ids: number[]) => ids.includes(playerId);
 const sunOffset = new Vector3(60, 90, 40);
@@ -118,6 +94,7 @@ const sunOffset = new Vector3(60, 90, 40);
 function handleEvents(): void {
   for (const e of frameEvents) {
     fx.handle(e);
+    views.handle(e);
     hud.handle(e, world, playerId);
     sfx.handle(e, involved);
     if (e.type === 'hit' && (e.attacker === playerId || e.target === playerId)) {
@@ -138,31 +115,20 @@ function handleEvents(): void {
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  refitIfPixelRatioChanged(renderer, rig.camera); // monitor moves fire no 'resize'
 
-  const pin = input.sample(dt);
-  rig.look(pin.lookYaw, pin.lookPitch);
-  if (pin.lockPressed) rig.toggleLock(world, playerId);
-  controller.build(pin, sandbox.intents[playerId]);
-
-  accumulator += dt * sim.timeScale;
-  let steps = 0;
-  while (accumulator >= DT && steps < 10) {
-    sandbox.beforeStep();
-    world.step(sandbox.intents);
-    accumulator -= DT;
-    steps++;
-  }
-  if (steps === 10) accumulator = 0;
-  const alpha = accumulator / DT;
+  loop.frame(dt);
+  const alpha = loop.alpha;
   handleEvents();
 
-  world.bots.forEach((b, i) => views[i].update(b, alpha, dt, renderPosOf));
+  views.update(alpha, dt);
   arenaView.update(dt);
   fx.update(dt);
-  rig.update(dt, world, playerId, views[playerId].renderPos);
+  const playerPos = renderPosOf(playerId);
+  rig.update(dt, world, playerId, playerPos);
   sky.position.copy(rig.camera.position);
-  sun.position.copy(views[playerId].renderPos).add(sunOffset);
-  sun.target.position.copy(views[playerId].renderPos);
+  sun.position.copy(playerPos).add(sunOffset);
+  sun.target.position.copy(playerPos);
 
   const aim = sandbox.intents[playerId].aim;
   const target = world.bots[playerId].out ? null : world.grappleTarget(playerId, aim, rig.lockTarget);

@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "license": "MIT",
+  "license": "MPL-2.0",
   "dependencies": {
     "lil-gui": "^0.21.0",
     "three": "^0.187.0"

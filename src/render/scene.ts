@@ -12,13 +12,48 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   WebGLRenderer,
+  type PerspectiveCamera,
 } from 'three';
+
+/** Render resolution cap: past this many device pixels per CSS pixel the fill cost is not worth it. */
+export const MAX_PIXEL_RATIO = 1.75;
+
+/**
+ * The pixel ratio to render at. No lower clamp: zoomed out to 50% on a DPR 1
+ * screen it is 0.5, which keeps the buffer at the physical pixel count.
+ */
+export function cappedPixelRatio(): number {
+  return Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+}
+
+/**
+ * Sizes the drawing buffer to the window at the capped pixel ratio, and the
+ * camera to its aspect. Ratio first: setSize sizes the buffer with it.
+ */
+export function fitRenderer(renderer: WebGLRenderer, camera?: PerspectiveCamera): void {
+  renderer.setPixelRatio(cappedPixelRatio());
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  if (camera) {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+  }
+}
+
+/**
+ * Once per frame: moving the window to a screen with another pixel density
+ * fires no 'resize'. A single compare; the buffer is only touched when the
+ * ratio changed.
+ */
+export function refitIfPixelRatioChanged(renderer: WebGLRenderer, camera: PerspectiveCamera): boolean {
+  if (renderer.getPixelRatio() === cappedPixelRatio()) return false;
+  fitRenderer(renderer, camera);
+  return true;
+}
 
 /** Renderer, lights and a cheap gradient sky (no textures to download). */
 export function createScene(canvasParent: HTMLElement) {
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  fitRenderer(renderer);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
