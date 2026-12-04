@@ -9,6 +9,6 @@ export * from './intent';
 export * from './events';
 export * from './arena';
 export * from './bot';
-export { computeHit, impactSpeed, launchDirection, ringOutCredit } from './combat';
+export { computeHit, defenseAction, impactSpeed, launchDirection, ringOutCredit } from './combat';
 export { findGrappleTarget, grappleRange, muzzle, anchorOf, isTetheredByEnemy, type GrappleTarget } from './grapple';
 export { World, type WorldSnapshot } from './world';

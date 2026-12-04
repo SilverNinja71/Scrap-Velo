@@ -93,29 +93,50 @@ describe('arena, ring-outs and determinism', () => {
   });
 
   it('barriers shatter only when a launched bot hits them above 65 mph', () => {
-    // A bot counts as launched while in hit-stun, and after it until it propels itself or slows down.
-    const smash = (speedMph: number, state: 'hitstun' | 'launched' | 'self-propelled') => {
+    // A bot counts as launched once a knock-off-strength launch lands, until it propels itself or slows
+    // down. Hit-stun alone (what a light tap leaves) does not count.
+    const smash = (speedMph: number, state: 'launched' | 'hitstun only' | 'self-propelled') => {
       const w = makeWorld(['strider'], (t) => (t.movement.gravity = 0));
       placeBot(w, 0, [0, 5, -50], [0, 0, -mph(speedMph)]);
-      w.bots[0].hitstun = state === 'hitstun' ? 1 : 0;
+      w.bots[0].hitstun = state === 'hitstun only' ? 1 : 0;
       w.bots[0].launched = state === 'launched';
       const events = run(w, 60);
       return { w, events };
     };
-    for (const state of ['hitstun', 'launched'] as const) {
-      const fast = smash(75, state);
-      expect(ofType(fast.events, 'barrierBreak'), state).toHaveLength(1);
-      expect(fast.w.bots[0].pos.z).toBeLessThan(-61);
+    const fast = smash(75, 'launched');
+    expect(ofType(fast.events, 'barrierBreak')).toHaveLength(1);
+    expect(fast.w.bots[0].pos.z).toBeLessThan(-61);
 
-      const slow = smash(55, state);
-      expect(ofType(slow.events, 'barrierBreak')).toHaveLength(0);
-      expect(slow.w.bots[0].vel.z, state).toBeGreaterThan(0); // bounced off
-      expect(ofType(slow.events, 'wallImpact').length).toBeGreaterThan(0);
+    const slow = smash(55, 'launched');
+    expect(ofType(slow.events, 'barrierBreak')).toHaveLength(0);
+    expect(slow.w.bots[0].vel.z).toBeGreaterThan(0); // bounced off
+    expect(ofType(slow.events, 'wallImpact').length).toBeGreaterThan(0);
+
+    for (const state of ['hitstun only', 'self-propelled'] as const) {
+      const r = smash(75, state);
+      expect(ofType(r.events, 'barrierBreak'), state).toHaveLength(0);
+      expect(r.w.bots[0].vel.z, state).toBeCloseTo(0, 6); // slid to a stop against it
     }
+  });
 
-    const selfPropelled = smash(75, 'self-propelled');
-    expect(ofType(selfPropelled.events, 'barrierBreak')).toHaveLength(0);
-    expect(selfPropelled.w.bots[0].vel.z).toBeCloseTo(0, 6); // slid to a stop against it
+  it('a light tap does not turn a fast bot into a battering ram: the launch must pass knockOffSpeed', () => {
+    const w = makeWorld(['strider', 'strider'], (t) => (t.movement.gravity = 0));
+    const v = mph(75);
+    // Bot 1 flies at the barrier on its own speed; bot 0 chases 2 m/s faster, 2.5 m higher, and taps it.
+    placeBot(w, 1, [0, 5, -42], [0, 0, -v]);
+    placeBot(w, 0, [0, 7.5, -39.2], [0, 0, -(v + 2)]);
+    let mphAtWall = 0;
+    const events = run(w, TICK_RATE, (t, i) => {
+      if (w.bots[1].pos.z > -58) mphAtWall = w.speedMph(1);
+      i[0].aim.set(0, 0, -1);
+      i[0].mace = t === 1;
+    });
+    const hits = ofType(events, 'hit');
+    expect(hits.map((h) => h.target)).toEqual([1]);
+    expect(hits[0].knockback).toBeLessThanOrEqual(w.tuning.combat.knockOffSpeed);
+    expect(mphAtWall).toBeGreaterThan(65); // fast enough to break it, had the tap counted
+    expect(w.bots[1].launched).toBe(false);
+    expect(ofType(events, 'barrierBreak')).toHaveLength(0);
   });
 
   it('a real mace hit launches a bot through a barrier 20-25 m away, after its hit-stun has run out', () => {

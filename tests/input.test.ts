@@ -156,3 +156,43 @@ describe('stuck keys (stuck-key-lil-gui-keyup)', () => {
     expect(c.sandbox.intents[0].grapple).toBe(false);
   });
 });
+
+describe('browser shortcuts (ui-keys-ignore-modifiers)', () => {
+  const settle = (c: ReturnType<typeof makeClient>) => {
+    for (let i = 0; i < 4; i++) c.frame(1 / 60);
+  };
+  const keydown = (c: ReturnType<typeof makeClient>, code: string, mods: Record<string, boolean> = {}) =>
+    c.dom.fire(c.dom.document.body, 'keydown', { code, repeat: false, ...mods });
+
+  it('Ctrl, Cmd and Alt shortcuts reach the browser: no UI action, no game input, no preventDefault', () => {
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey']) {
+      const c = makeClient();
+      let resets = 0;
+      let chassis = 0;
+      c.input.onUiKey('KeyR', () => resets++);
+      c.input.onUiKey('Digit1', () => chassis++);
+      const reload = keydown(c, 'KeyR', { [mod]: true }); // Ctrl+R / Cmd+R: reload
+      const tab = keydown(c, 'Digit1', { [mod]: true }); // Ctrl+1 / Cmd+1: first tab
+      const jump = keydown(c, 'Space', { [mod]: true });
+      settle(c);
+      expect(resets, mod).toBe(0);
+      expect(chassis, mod).toBe(0);
+      expect([reload.defaultPrevented, tab.defaultPrevented, jump.defaultPrevented], mod).toEqual([false, false, false]);
+      expect(c.sandbox.intents[0].jet, mod).toBe(false);
+    }
+  });
+
+  it('Shift is the dodge key, so Shift combinations still play, and plain keys still work', () => {
+    const c = makeClient();
+    let resets = 0;
+    c.input.onUiKey('KeyR', () => resets++);
+    const r = keydown(c, 'KeyR');
+    expect(resets).toBe(1);
+    expect(r.defaultPrevented).toBe(true);
+    keydown(c, 'ShiftLeft', { shiftKey: true });
+    keydown(c, 'KeyW', { shiftKey: true });
+    settle(c);
+    expect(c.sandbox.intents[0].dodge).toBe(true);
+    expect(c.sandbox.intents[0].move.length()).toBeGreaterThan(0);
+  });
+});

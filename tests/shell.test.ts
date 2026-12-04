@@ -108,6 +108,14 @@ describe('controller-only start (controller-only-shell-gaps)', () => {
     expect(s.sfx.unlocked).toBe(true);
   });
 
+  it('Esc is not a user gesture, so it does not try to start sound; the next real key does', () => {
+    const s = makeShell();
+    s.dom.fire(s.dom.document.body, 'keydown', { code: 'Escape', key: 'Escape', repeat: false });
+    expect(FakeAudioContext.made).toHaveLength(0);
+    s.dom.fire(s.dom.document.body, 'keydown', { code: 'KeyW', key: 'w', repeat: false });
+    expect(soundOn()).toBe(true);
+  });
+
   it('a pointer press anywhere unlocks sound, not only on the canvas or the start card', () => {
     const s = makeShell();
     s.dom.fire(s.help, 'pointerdown', { button: 0, pointerType: 'mouse' });

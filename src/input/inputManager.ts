@@ -102,6 +102,9 @@ export class InputManager {
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
+    // Browser and OS shortcuts (Ctrl+R, Ctrl+1, Cmd+W, Alt+F ...) are not game input: leave them to the
+    // browser. Shift is not checked because it is the dodge key.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const ui = this.uiHandlers.get(e.code);
     if (ui) {
       ui();

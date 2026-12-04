@@ -201,7 +201,9 @@ export function applyLaunch(w: World, bot: Bot): void {
     if (along < 0) bot.vel.addScaledVector(launchDir, -along);
     bot.vel.add(launch);
   }
-  if (bot.pendingLaunchHit) bot.launched = true;
+  // Only a launch past knockOffSpeed (one that also knocks the bot off its cable, rail and swing) makes it
+  // a projectile that breaks barriers and bounces. A light tap leaves a fast bot flying on its own speed.
+  if (bot.pendingLaunchHit && len > w.tuning.combat.knockOffSpeed) bot.launched = true;
   launch.set(0, 0, 0);
   bot.hasPendingLaunch = false;
   bot.pendingLaunchHit = false;
@@ -292,9 +294,17 @@ function applyParry(w: World, attacker: Bot, defender: Bot, point: Vector3, reco
  * LB press: EMP Cable-Snap if an enemy cable is on you and the EMP is ready, otherwise open a parry
  * window. While the EMP cools down, LB parries even with a cable on you.
  */
+/**
+ * What LB does right now: an EMP Cable-Snap while an enemy cable is on the bot and the EMP is ready,
+ * otherwise a parry. The HUD reads this so its LB chip cannot drift from pressDefense.
+ */
+export function defenseAction(w: World, bot: Bot): 'emp' | 'parry' {
+  return bot.empCooldown <= 0 && isTetheredByEnemy(w, bot) ? 'emp' : 'parry';
+}
+
 export function pressDefense(w: World, bot: Bot): void {
   const d = w.tuning.defense;
-  if (bot.empCooldown <= 0 && isTetheredByEnemy(w, bot)) {
+  if (defenseAction(w, bot) === 'emp') {
     const cut = snapCablesOn(w, bot);
     bot.empCooldown = d.empCooldown;
     for (const id of cut) w.emit({ type: 'cableSnap', defender: bot.id, attacker: id, point: bot.pos.clone() });

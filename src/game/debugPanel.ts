@@ -97,6 +97,7 @@ export async function openDebugPanel(t: DebugTargets) {
   g.add(tuning.grapple, 'latchConversion', 0, 1, 0.05);
   g.add(tuning.grapple, 'releaseBoost', 0, 15, 0.5);
   g.add(tuning.grapple, 'slingshotWindow', 0, 2, 0.05);
+  g.add(tuning.grapple, 'slingshotMinTaut', 0, 1, 0.01).name('slingshot min taut (s)');
   g.add(tuning.grapple, 'compliance', 0, 0.001, 0.00001);
 
   const c = gui.addFolder('Momentum damage');
@@ -105,6 +106,8 @@ export async function openDebugPanel(t: DebugTargets) {
   c.add(tuning.combat, 'knockbackBase', 0, 10, 0.5);
   c.add(tuning.combat, 'knockbackPerMph', 0.05, 0.6, 0.01);
   c.add(tuning.combat, 'knockbackGrowth', 0, 3, 0.05);
+  c.add(tuning.combat, 'knockOffSpeed', 0, 40, 0.5).name('knock-off speed (m/s)');
+  c.add(tuning.combat, 'targetSpeedCredit', 0, 1, 0.01).name('target speed credit');
   c.add(tuning.combat, 'hitstopAt80Mph', 0, 0.15, 0.005).name('hit-stop @80mph (s)');
   c.add(tuning.combat, 'shockwaveMph', 40, 120, 1);
   c.add(tuning.combat, 'launchLift', 0, 1, 0.05);
@@ -131,6 +134,8 @@ export async function openDebugPanel(t: DebugTargets) {
   m.add(tuning.heat, 'forgeHeatPerSec', 0, 100, 1);
   m.add(tuning.heat, 'railHeatPerSec', 0, 100, 1);
   m.add(tuning.heat, 'railTargetSpeed', 10, 70, 1);
+  m.add(tuning.heat, 'railJumpSide', 0, 20, 0.5);
+  m.add(tuning.heat, 'coolantVentStep', 1, 100, 1).name('coolant event step %');
 
   const cam = gui.addFolder('Camera & input');
   cam.add(t.rig, 'fovMin', 50, 100, 1);

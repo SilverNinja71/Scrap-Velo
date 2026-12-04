@@ -282,8 +282,9 @@ export class World {
     const a = this.tuning.arena;
     const c = this.tuning.combat;
     const r = profileOf(bot).radius;
-    // Hit-stun covers only the start of a flight; `launched` lasts until the bot takes control back.
-    const launched = bot.launched || bot.hitstun > 0;
+    // Set when a knock-off-strength launch lands; lasts until the bot takes control back or slows down.
+    // Hit-stun alone (a light tap) does not count.
+    const launched = bot.launched;
     let grounded = false;
     let impactReported = false;
     for (let iter = 0; iter < 3; iter++) {

@@ -1,10 +1,11 @@
 import { Vector3, type PerspectiveCamera } from 'three';
 import { CONTROL_HINTS } from '../input/bindings';
 import { ARCHETYPES } from '../sim/archetypes';
-import type { Bot, GrappleState } from '../sim/bot';
+import type { Bot } from '../sim/bot';
+import { defenseAction } from '../sim/combat';
 import { NO_BOT, toMph } from '../sim/constants';
 import type { SimEvent } from '../sim/events';
-import { isTetheredByEnemy, type GrappleTarget, type GrappleTargetKind } from '../sim/grapple';
+import type { GrappleTarget, GrappleTargetKind } from '../sim/grapple';
 import type { World } from '../sim/world';
 
 /**
@@ -274,8 +275,8 @@ export class Hud {
     this.updateChips(world, bot);
 
     // Magnetic reticle, dimmed while the grapple cannot fire yet. A press in
-    // the cooldown is kept and fires when it ends (Section 2.1's `queued`).
-    const g = bot.grapple as GrappleState & { queued?: boolean };
+    // the cooldown is kept and fires when it ends (grapple.queued).
+    const g = bot.grapple;
     const cue = g.winchStun > 0 || g.cooldown > 0 ? (g.queued ? 2 : 1) : 0;
     this.reticle.className(RETICLE[target ? target.kind : 'none'][cue]);
     if (target && this.project(target.kind === 'bot' ? renderPos(target.bot) : target.point, camera, w, h)) {
@@ -347,7 +348,7 @@ export class Hud {
    */
   private updateChips(world: World, bot: Bot): void {
     const d = this.defence;
-    if (bot.empCooldown <= 0 && isTetheredByEnemy(world, bot)) {
+    if (defenseAction(world, bot) === 'emp') {
       d.text('EMP');
       d.className('chip emp ready');
     } else if (bot.parryTimer > 0) {

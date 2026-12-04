@@ -446,10 +446,32 @@ describe('shockwave', () => {
 });
 
 describe('the launched flag (barrier breaks and wall bounces)', () => {
-  it('a hit marks the target launched when its launch lands; a clash push does not', () => {
-    const { target, release } = chaseTap(30, [0, 2.5]);
+  it('a hit past knockOffSpeed marks the target launched when its launch lands; a light tap and a clash push do not', () => {
+    const ko = defaultTuning().combat.knockOffSpeed;
+    // A dive at a bot at rest: a real launch.
+    const dive = makeWorld(['strider', 'strider'], noGravityOrDrag);
+    placeBot(dive, 0, [0, 20, 0], [0, 0, -mph(85)]);
+    placeBot(dive, 1, [0, 20, -12]);
+    let dove = false;
+    let launchedWhilePending = false;
+    const diveHits = ofType(
+      run(dive, TICK_RATE / 2, (_t, i) => {
+        if (dive.bots[1].hasPendingLaunch && dive.bots[1].launched) launchedWhilePending = true;
+        i[0].aim.set(0, 0, -1);
+        if (!dove && dive.bots[0].pos.distanceTo(dive.bots[1].pos) < 5) i[0].mace = dove = true;
+      }),
+      'hit',
+    );
+    expect(diveHits.map((h) => h.target)).toEqual([1]);
+    expect(diveHits[0].knockback).toBeGreaterThan(ko);
+    expect(launchedWhilePending).toBe(false); // set when the launch lands, not when it is stored
+    expect(dive.bots[1].launched).toBe(true);
+
+    // A tap on a fast bot: a light launch, so the bot keeps flying on its own speed.
+    const { target, release, hits } = chaseTap(30, [0, 2.5]);
     expect(release.tick).toBeGreaterThan(0);
-    expect(target.launched).toBe(true);
+    expect(hits[0].knockback).toBeLessThanOrEqual(ko);
+    expect(target.launched).toBe(false);
 
     const w = makeWorld(['strider', 'strider'], (t) => (t.movement.gravity = 0));
     placeBot(w, 0, [0, 20, 0], [0, 0, -15]);

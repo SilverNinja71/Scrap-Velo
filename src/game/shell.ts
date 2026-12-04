@@ -18,7 +18,11 @@ export function wireShell({ overlay, input, hud, sfx }: ShellParts): void {
   // Sound may only start inside a user gesture, and a gamepad button is not
   // one. Listen on the window in the capture phase so every key and pointer
   // press counts, including those a tuning-panel control stops.
-  const unlock = () => sfx.unlock();
+  // Esc is not a user activation (HTML spec), so it would only make a
+  // suspended context and a console warning.
+  const unlock = (e: Event) => {
+    if ((e as KeyboardEvent).key !== 'Escape') sfx.unlock();
+  };
   for (const type of GESTURES) window.addEventListener(type, unlock, true);
 
   overlay.addEventListener('click', () => input.requestPointerLock());
