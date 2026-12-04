@@ -279,7 +279,7 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
 - **Wrapped cables (AI)**:
   - Orbit `cableSwingCenter(world, bot, out)`, not `grapple.point`: it is the last pivot when the cable is wrapped. The swing radius is `cableFreeLength(world, bot)`.
   - `grapple.pivots.length` and `grapple.fixedLength` say how wound the cable is.
-  - A cable can end without an RT release. A wound-out fling releases with `grappleRelease { fling: true }` (a slingshot if the cable was taut for 0.2 s), and an overflow or a clutch past the range releases with `{ slingshot: false, fling: false }`.
+  - A cable can end without an RT release. A wound-out fling releases with `grappleRelease { fling: true }` (a slingshot if the cable was taut for 0.2 s and swung 1 rad), and an overflow or a clutch past the range releases with `{ slingshot: false, fling: false }`.
   - Holding RT after a fling does not refire: firing needs a new press. A new press during the cooldown is queued as usual.
 - **Core Dunk battery**: not built. The cleanest path is a ball entity using the same sphere-vs-arena collision and tether solver (a grapple onto it is a bot-to-bot style cable).
 

@@ -32,8 +32,9 @@ export function scrapyardGreybox(): ArenaDef {
     });
     spawns.push({ pos: polar(30, a, 1.3), yaw: Math.atan2(Math.cos(a), Math.sin(a)) });
     if (i % 2 === 1) {
-      // Off to one side of the barge so the spawn at its centre stays clear (tests/greybox.test.ts).
-      colliders.push({ shape: 'box', center: polar(31, a + 0.16, 1.5), half: [1.2, 1.5, 2.6], yaw: -a, tag: 'container' });
+      // Off to one side of the barge so the spawn at its centre stays clear (tests/greybox.test.ts). The
+      // a − 0.16 side keeps barge 7's container off the straight run-up to the rail feeder.
+      colliders.push({ shape: 'box', center: polar(31, a - 0.16, 1.5), half: [1.2, 1.5, 2.6], yaw: -a, tag: 'container' });
     }
   }
 

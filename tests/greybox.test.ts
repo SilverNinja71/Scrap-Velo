@@ -104,3 +104,26 @@ describe('greybox arena data (greybox-spawns-in-hazards)', () => {
     }
   });
 });
+
+describe('the rail feeder approach', () => {
+  it('a straight run-up along the rail feeder mounts the rail, for every chassis', () => {
+    const start = new Vector3(22, 1.3, -14);
+    const dir = new Vector3(9 - 22, 0, -6 + 14).normalize();
+    for (const arch of ARCHETYPE_IDS) {
+      const w = new World(scrapyardGreybox());
+      const bot = w.addBot(arch, 7);
+      const from = start.clone().addScaledVector(dir, -9);
+      bot.pos.set(from.x, bot.pos.y, from.z);
+      bot.prevPos.copy(bot.pos);
+      bot.vel.set(0, 0, 0);
+      run(w, 60);
+      const events = run(w, 360, (_t, i) => {
+        i[0].move.copy(dir);
+        i[0].aim.copy(dir);
+        const along = bot.pos.clone().sub(start).dot(dir);
+        i[0].jet = along > -1.5 && along < 0.5 && bot.grounded;
+      });
+      expect(events.some((e) => e.type === 'railStart' && e.bot === 0), arch).toBe(true);
+    }
+  });
+});
