@@ -20,6 +20,10 @@ npm test
 npm run build
 ```
 
+## Play
+
+Play in the browser at **https://silverninja71.github.io/Scrap-Velo/**. Every push to `main` rebuilds and redeploys it (`.github/workflows/pages.yml`).
+
 ## Status
 
 | Section | Owner | State |
