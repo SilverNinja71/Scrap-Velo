@@ -129,8 +129,8 @@ const RETICLE: Record<GrappleTargetKind | 'none', string[]> = {
 };
 const SNAP: Record<GrappleTargetKind, string> = { bot: 'snap bot', anchor: 'snap anchor', surface: 'snap surface' };
 
-const instColor = (i: number) => (i >= 150 ? '#ff3b2f' : i >= 100 ? '#ff8a2a' : i >= 50 ? '#ffd166' : '#f2f1ec');
-const labelColor = (i: number) => (i >= 150 ? '#ff3b2f' : i >= 100 ? '#ff8a2a' : i >= 50 ? '#ffd166' : '#fff');
+const instColor = (i: number) => (i >= 150 ? '#ff2a2a' : i >= 100 ? '#ff5a1f' : i >= 50 ? '#ffb000' : '#f2f4f8');
+const labelColor = (i: number) => (i >= 150 ? '#ff2a2a' : i >= 100 ? '#ff5a1f' : i >= 50 ? '#ffb000' : '#f2f4f8');
 
 /**
  * Minimal diegetic-leaning HUD (Overview §8): Instability % in a corner, heat
@@ -155,6 +155,7 @@ export class Hud {
   private reticle: El;
   private snap: El;
   private feed: HTMLElement;
+  private arenaTag: El;
   private help: HTMLElement;
   private lockMark: El;
   private labels: Label[] = [];
@@ -194,13 +195,18 @@ export class Hud {
     this.lockMark = El.create('div', 'lockmark', this.root);
     this.lockMark.show(false);
     this.feed = el('div', 'feed', this.root);
+    this.arenaTag = El.create('div', 'hud-arena', this.root, 'ORBITAL SCRAPYARD');
 
     this.help = el('div', 'help', this.root);
     const rows = CONTROL_HINTS.map((h) => `<tr><td>${h.action}</td><td>${h.kbm}</td><td>${h.pad}</td></tr>`).join('');
-    this.help.innerHTML = `<h2>Scrap-Velo · Section 1 sandbox</h2>
+    this.help.innerHTML = `<h2>Scrap-Velo · Titan Swing</h2>
       <p>Momentum is damage. Grapple-swing, release to slingshot, hit at 80+ mph.</p>
       <table><tr><th>Action</th><th>Mouse &amp; keyboard</th><th>Controller</th></tr>${rows}</table>
-      <p class="dim">H help · \` tuning panel · R reset · 1/2/3 chassis (Valkyrie / Strider / Anvil) · Esc release mouse</p>`;
+      <p class="dim">H help · \` tuning panel · R reset · 1/2/3 chassis · M switch arena · Esc release mouse</p>`;
+  }
+
+  setArenaName(name: string): void {
+    this.arenaTag.text(name.toUpperCase());
   }
 
   toggleHelp(force?: boolean): void {
@@ -256,11 +262,12 @@ export class Hud {
     const inst = Math.round(bot.instability);
     this.inst.num(inst, 0, '', '%');
     this.inst.style('color', instColor(inst));
+    this.inst.toggle('critical', inst >= 150);
     this.instStage.text(inst >= 150 ? 'CRITICAL · ONE HIT FROM RING-OUT' : inst >= 100 ? 'CORE EXPOSED' : inst >= 50 ? 'ARMOR SHEARED' : 'CHASSIS STABLE');
 
     const heat = bot.heat;
     this.heatFill.styleNum('width', heat, 1, '%');
-    this.heatFill.style('background', bot.overheat > 0 ? '#ff2a1a' : heat < 50 ? '#46e6ff' : heat < 80 ? '#ffb020' : '#ff4a2a');
+    this.heatFill.style('background', bot.overheat > 0 ? '#ff2a2a' : heat < 60 ? '#00e5ff' : heat < 85 ? '#ffb000' : '#ff2a2a');
     if (bot.overheat > 0) this.heatLabel.num(bot.overheat, 1, 'OVERHEAT ', 's');
     else this.heatLabel.num(heat, 0, 'HEAT ', '%');
     this.heatLabel.toggle('flash', bot.overheat > 0 || heat > 85);

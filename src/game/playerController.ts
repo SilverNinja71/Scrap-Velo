@@ -21,10 +21,14 @@ export class PlayerController {
   private m = new Vector3();
 
   constructor(
-    private readonly world: World,
+    private world: World,
     public botId: number,
     private readonly rig: CameraRig,
   ) {}
+
+  setWorld(world: World): void {
+    this.world = world;
+  }
 
   build(input: PlayerInput, out: BotIntent): void {
     const bot = this.world.bots[this.botId];

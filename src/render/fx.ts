@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Color,
   DoubleSide,
   DynamicDrawUsage,
@@ -16,7 +17,6 @@ import {
   PointsMaterial,
   Quaternion,
   RingGeometry,
-  CanvasTexture,
   Vector3,
 } from 'three';
 import type { SimEvent } from '../sim/events';
@@ -24,14 +24,16 @@ import type { World } from '../sim/world';
 import { PALETTE } from './palette';
 
 /**
- * Minimal pooled impact effects so Section 1 feel can be judged: directional
- * spark bursts that inherit the launch vector, shockwave rings, barrier debris.
- * Section 3.3 owns the final VFX; these are fixed-cost pools (no allocations
- * per frame) so they never threaten the frame budget.
+ * Pooled zero-allocation combat & game-feel VFX (Section 3.3):
+ * - Velocity-scaled directional spark bursts inheriting the struck bot's launch vector
+ * - Per-instance hull-colored detachable armor-plate & barrier debris
+ * - Event-tinted shockwave rings (heavy hit, parry, EMP, clash)
+ * - Continuous 150%+ Instability critical warning sparks
+ * - Forge ember plumes and Coolant steam bursts
  */
-const MAX_SPARKS = 900;
-const MAX_DEBRIS = 64;
-const MAX_RINGS = 6;
+const MAX_SPARKS = 1100;
+const MAX_DEBRIS = 96;
+const MAX_RINGS = 8;
 
 const UP = new Vector3(0, 1, 0);
 const RING_AXIS = new Vector3(0, 0, 1);
@@ -53,6 +55,7 @@ export class Fx {
   private debrisHead = 0;
   private rings: { mesh: Mesh; mat: MeshBasicMaterial; life: number; radius: number }[] = [];
   private ringHead = 0;
+  private critSparkTimer = 0;
   private m = new Matrix4();
   private q = new Quaternion();
   private s = new Vector3(1, 1, 1);
@@ -61,24 +64,26 @@ export class Fx {
   private back = new Vector3();
   private color = new Color();
 
-  constructor(private readonly world: World) {
+  constructor(private world: World) {
     this.sparkGeo.setAttribute('position', new BufferAttribute(this.sparkPos, 3).setUsage(DynamicDrawUsage));
     this.sparkGeo.setAttribute('color', new BufferAttribute(this.sparkCol, 3).setUsage(DynamicDrawUsage));
     const sparks = new Points(
       this.sparkGeo,
-      new PointsMaterial({ size: 0.35, map: dotTexture(), vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }),
+      new PointsMaterial({ size: 0.38, map: dotTexture(), vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }),
     );
     sparks.frustumCulled = false;
     this.group.add(sparks);
 
+    // Base white material lets per-instance `setColorAt` tint barrier chunks orange and sheared armor to match each chassis.
     this.debris = new InstancedMesh(
-      new BoxGeometry(0.6, 0.6, 0.6),
-      new MeshStandardMaterial({ color: PALETTE.barrier, roughness: 0.7, metalness: 0.3 }),
+      new BoxGeometry(0.55, 0.22, 0.55),
+      new MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.22 }),
       MAX_DEBRIS,
     );
     this.debris.instanceMatrix.setUsage(DynamicDrawUsage);
     this.debris.frustumCulled = false;
     this.debris.castShadow = true;
+    this.color.setHex(PALETTE.barrier);
     for (let i = 0; i < MAX_DEBRIS; i++) {
       this.debrisPos.push(new Vector3(0, -9999, 0));
       this.debrisVel.push(new Vector3());
@@ -86,16 +91,23 @@ export class Fx {
       this.debrisRot.push(new Vector3());
       this.m.makeScale(0, 0, 0);
       this.debris.setMatrixAt(i, this.m);
+      this.debris.setColorAt(i, this.color);
     }
+    if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
     this.group.add(this.debris);
 
     for (let i = 0; i < MAX_RINGS; i++) {
       const mat = new MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0, blending: AdditiveBlending, side: DoubleSide, depthWrite: false });
-      const mesh = new Mesh(new RingGeometry(0.85, 1, 48), mat);
+      const mesh = new Mesh(new RingGeometry(0.84, 1, 48), mat);
       mesh.visible = false;
       this.group.add(mesh);
       this.rings.push({ mesh, mat, life: 0, radius: 1 });
     }
+  }
+
+  /** Rebinds to a fresh World when switching arenas without reallocating pools. */
+  setWorld(world: World): void {
+    this.world = world;
   }
 
   burst(at: Vector3, dir: Vector3 | null, count: number, speed: number, color: number, spread = 0.6): void {
@@ -126,7 +138,7 @@ export class Fx {
       vel[j] = (vx / l) * sp;
       vel[j + 1] = (vy / l) * sp;
       vel[j + 2] = (vz / l) * sp;
-      const bright = 0.7 + Math.random() * 0.3;
+      const bright = 0.72 + Math.random() * 0.28;
       col[j] = c.r * bright;
       col[j + 1] = c.g * bright;
       col[j + 2] = c.b * bright;
@@ -134,74 +146,94 @@ export class Fx {
     }
   }
 
-  ring(at: Vector3, radius: number, normal?: Vector3): void {
+  ring(at: Vector3, radius: number, normal?: Vector3, colorHex = 0xfff0d0): void {
     const r = this.rings[this.ringHead];
     this.ringHead = (this.ringHead + 1) % MAX_RINGS;
     r.mesh.position.copy(at);
     r.mesh.quaternion.setFromUnitVectors(RING_AXIS, normal ?? UP);
+    r.mat.color.setHex(colorHex);
     r.life = 0.35;
     r.radius = radius;
     r.mesh.visible = true;
   }
 
-  debrisBurst(at: Vector3, dir: Vector3, count: number): void {
+  debrisBurst(at: Vector3, dir: Vector3, count: number, colorHex = PALETTE.barrier): void {
+    this.color.setHex(colorHex);
     for (let i = 0; i < count; i++) {
       const k = this.debrisHead;
       this.debrisHead = (this.debrisHead + 1) % MAX_DEBRIS;
-      this.debrisPos[k].set(at.x + (Math.random() - 0.5) * 4, at.y + Math.random() * 2, at.z + (Math.random() - 0.5) * 4);
+      this.debrisPos[k].set(at.x + (Math.random() - 0.5) * 3.2, at.y + Math.random() * 1.8, at.z + (Math.random() - 0.5) * 3.2);
       const sp = 10 + Math.random() * 18;
       this.debrisVel[k].set(
         dir.x * sp + (Math.random() - 0.5) * 10,
         dir.y * sp + Math.random() * 8,
         dir.z * sp + (Math.random() - 0.5) * 10,
       );
-      this.debrisSpin[k].set(Math.random() * 10, Math.random() * 10, Math.random() * 10);
+      this.debrisSpin[k].set(Math.random() * 11, Math.random() * 11, Math.random() * 11);
       this.debrisLife[k] = 2.5;
+      this.debris.setColorAt(k, this.color);
     }
+    if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
+  }
+
+  /** Called by BotView when a chassis crosses 50%, 100%, or 150%+ Instability. */
+  armorDebrisBurst(at: Vector3, dir: Vector3, hullColorHex: number, stage: 1 | 2 | 3): void {
+    const plateCount = stage === 3 ? 5 : 3;
+    this.debrisBurst(at, dir, plateCount, hullColorHex);
+    this.burst(at, dir, 22 + stage * 12, 12 + stage * 3, stage === 3 ? PALETTE.heatHot : PALETTE.heatWarm, 0.8);
   }
 
   handle(e: SimEvent): void {
     switch (e.type) {
       case 'hit': {
-        const n = Math.min(160, 10 + e.speedMph * 1.4);
-        this.burst(e.point, e.dir, n, 8 + e.speedMph * 0.35, 0xffc070, 0.55);
-        if (e.shockwave) this.ring(e.point, this.world.tuning.combat.shockwaveRadius, e.dir);
+        const n = Math.min(180, 14 + e.speedMph * 1.5);
+        this.burst(e.point, e.dir, n, 9 + e.speedMph * 0.36, e.speedMph >= 80 ? 0xffd27d : 0xffb860, 0.52);
+        if (e.shockwave) this.ring(e.point, this.world.tuning.combat.shockwaveRadius, e.dir, 0xfff0d0);
         break;
       }
       case 'clash':
-        this.burst(e.point, null, 120, 22, 0xfff2c0);
-        this.ring(e.point, 4);
+        this.burst(e.point, null, 130, 24, 0xfff2c0);
+        this.ring(e.point, 4.4, UP, PALETTE.safetyOrange);
         break;
       case 'parry':
-        this.burst(e.point, null, 60, 14, 0x8fe9ff);
+        this.burst(e.point, null, 70, 15, PALETTE.heatCool);
+        this.ring(e.point, 3.6, UP, PALETTE.heatCool);
         break;
       case 'cableSnap':
-        this.burst(e.point, null, 50, 12, 0x9fd0ff);
-        this.ring(e.point, 3);
+        this.burst(e.point, null, 55, 13, 0x9fd0ff);
+        this.ring(e.point, 3.2, UP, 0x9fd0ff);
         break;
       case 'barrierBreak':
         this.back.copy(e.normal).negate();
-        this.debrisBurst(e.point, this.back, 14);
-        this.burst(e.point, this.back, 80, 20, 0xffb050);
+        this.debrisBurst(e.point, this.back, 16, PALETTE.barrier);
+        this.burst(e.point, this.back, 88, 22, 0xffa840);
+        this.ring(e.point, 4.2, e.normal, PALETTE.safetyOrange);
         break;
       case 'wallImpact':
-        this.burst(e.point, e.normal, Math.min(60, e.speedMph * 0.6), 10, 0xffd090, 0.8);
+        this.burst(e.point, e.normal, Math.min(65, e.speedMph * 0.65), 11, 0xffd090, 0.8);
         break;
       case 'grappleLatch':
-        this.burst(e.point, null, 12, 6, 0x9fe8ff);
+        this.burst(e.point, null, 14, 6.5, PALETTE.heatCool);
         break;
       case 'cableWrap':
         // The cable biting onto a pillar edge or post: a third of the latch burst.
         if (e.wrapped) this.burst(e.point, null, 4, 5, 0xcff4ff);
         break;
+      case 'forgeBoost':
+        this.burst(this.world.bots[e.bot].pos, UP, 18, 12, PALETTE.forge, 0.75);
+        break;
+      case 'railStart':
+        this.burst(this.world.bots[e.bot].pos, UP, 16, 9, PALETTE.rail, 0.7);
+        break;
       case 'coolantVent':
-        this.burst(this.world.bots[e.bot].pos, UP, 50, 8, PALETTE.coolant, 0.9);
+        this.burst(this.world.bots[e.bot].pos, UP, 58, 9, PALETTE.coolant, 0.92);
         break;
       case 'overheat':
-        this.burst(this.world.bots[e.bot].pos, UP, 40, 6, 0xff4020, 0.9);
+        this.burst(this.world.bots[e.bot].pos, UP, 46, 7, PALETTE.heatHot, 0.9);
         break;
       case 'ringOut':
-        this.burst(e.point, null, 140, 30, 0xff8040);
+        this.burst(e.point, null, 150, 32, PALETTE.safetyOrange);
+        this.ring(e.point, 8, UP, PALETTE.heatHot);
         break;
       default:
         break;
@@ -209,6 +241,19 @@ export class Fx {
   }
 
   update(dt: number): void {
+    // Emit continuous warning spark arcs on bots at 150%+ Instability (Overview §3).
+    this.critSparkTimer += dt;
+    if (this.critSparkTimer >= 0.14) {
+      this.critSparkTimer = 0;
+      const bots = this.world.bots;
+      for (let i = 0; i < bots.length; i++) {
+        const b = bots[i];
+        if (!b.out && b.instability >= 150) {
+          this.burst(b.pos, UP, 5, 6.5, PALETTE.heatHot, 1.0);
+        }
+      }
+    }
+
     const g = this.world.tuning.movement.gravity * 0.6;
     let any = false;
     for (let i = 0; i < MAX_SPARKS; i++) {
@@ -259,7 +304,7 @@ export class Fx {
       r.life -= dt;
       const t = 1 - Math.max(0, r.life) / 0.35;
       r.mesh.scale.setScalar(0.5 + t * r.radius);
-      r.mat.opacity = (1 - t) * 0.8;
+      r.mat.opacity = (1 - t) * 0.85;
       if (r.life <= 0) r.mesh.visible = false;
     }
   }
@@ -272,7 +317,7 @@ function dotTexture(): CanvasTexture {
   const g = c.getContext('2d')!;
   const grad = g.createRadialGradient(16, 16, 0, 16, 16, 16);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.35, 'rgba(255,255,255,0.8)');
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.85)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 32, 32);

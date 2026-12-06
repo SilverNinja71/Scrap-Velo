@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { scrapyardGreybox } from '../arenas/scrapyardGreybox';
+import { createArenaDef, type ArenaId } from '../arenas';
 import type { ArchetypeId } from '../sim/archetypes';
 import { NO_BOT, TICK_RATE } from '../sim/constants';
 import { neutralIntent, type BotIntent } from '../sim/intent';
@@ -15,7 +15,8 @@ export type DummyBehavior = 'idle' | 'hop' | 'parry' | 'spar';
 export const DUMMY_BEHAVIORS: DummyBehavior[] = ['idle', 'hop', 'parry', 'spar'];
 
 export class Sandbox {
-  readonly world: World;
+  world: World;
+  arenaId: ArenaId;
   readonly playerId = 0;
   readonly intents: BotIntent[] = [];
   behavior: DummyBehavior = 'spar';
@@ -24,11 +25,35 @@ export class Sandbox {
   private spawnOf = new Map<number, number>();
   private tmp = new Vector3();
 
-  constructor(player: ArchetypeId = 'strider', dummies: ArchetypeId[] = ['valkyrie', 'anvil', 'strider']) {
-    this.world = new World(scrapyardGreybox());
+  constructor(
+    player: ArchetypeId = 'strider',
+    dummies: ArchetypeId[] = ['valkyrie', 'anvil', 'strider'],
+    arenaId: ArenaId = 'scrapyard-greybox',
+  ) {
+    this.arenaId = arenaId;
+    this.world = new World(createArenaDef(arenaId));
+    this.populate(player, dummies);
+  }
+
+  private populate(player: ArchetypeId, dummies: ArchetypeId[]): void {
+    this.intents.length = 0;
+    this.respawnAt.clear();
+    this.spawnOf.clear();
+    const nSpawns = this.world.arena.spawns.length;
     this.add(player, 0);
-    dummies.forEach((a, i) => this.add(a, 2 + i * 2));
+    dummies.forEach((a, i) => this.add(a, Math.min(nSpawns - 1, (2 + i * 2) % nSpawns)));
     this.world.onType('ringOut', (e) => this.respawnAt.set(e.bot, this.world.tick + Math.round(this.respawnDelay * TICK_RATE)));
+  }
+
+  /** Switches arena while keeping the live Tuning object and current bot archetypes intact. */
+  setArena(arenaId: ArenaId): World {
+    const player = this.world.bots[this.playerId]?.archetype ?? 'strider';
+    const dummies = this.world.bots.slice(1).map((b) => b.archetype);
+    const tuning = this.world.tuning;
+    this.arenaId = arenaId;
+    this.world = new World(createArenaDef(arenaId), tuning);
+    this.populate(player, dummies);
+    return this.world;
   }
 
   private add(arch: ArchetypeId, spawn: number): void {

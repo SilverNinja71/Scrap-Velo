@@ -1,3 +1,4 @@
+import { ARENAS, type ArenaId } from '../arenas';
 import type { InputManager } from '../input/inputManager';
 import type { ArenaView } from '../render/arenaView';
 import { CAMERA_DEFAULTS, type CameraRig, type CameraTuning } from '../render/cameraRig';
@@ -17,10 +18,16 @@ export interface DebugTargets {
   rig: CameraRig;
   input: InputManager;
   arenaView: ArenaView;
+  /** Optional getter for the active ArenaView when arenas are swapped dynamically. */
+  getArenaView?: () => ArenaView;
   /** The player's chassis switch shared with the 1/2/3 keys: sim, bot model and feed. */
   setChassis: (a: ArchetypeId) => void;
+  /** Optional arena switch shared with the M key. */
+  setArena?: (id: ArenaId) => void;
   getShadows: () => boolean;
   setShadows: (on: boolean) => void;
+  getBloom?: () => boolean;
+  setBloom?: (on: boolean) => void;
   sim: { timeScale: number };
 }
 
@@ -58,11 +65,23 @@ export async function openDebugPanel(t: DebugTargets) {
     set shadows(on: boolean) {
       t.setShadows(on);
     },
+    get bloom(): boolean {
+      return t.getBloom ? t.getBloom() : true;
+    },
+    set bloom(on: boolean) {
+      t.setBloom?.(on);
+    },
+    get arena(): ArenaId {
+      return t.sandbox.arenaId;
+    },
+    set arena(id: ArenaId) {
+      t.setArena?.(id);
+    },
     get colliders(): boolean {
-      return t.arenaView.wireframeVisible;
+      return (t.getArenaView ? t.getArenaView() : t.arenaView).wireframeVisible;
     },
     set colliders(on: boolean) {
-      t.arenaView.setWireframe(on);
+      (t.getArenaView ? t.getArenaView() : t.arenaView).setWireframe(on);
     },
     reset: () => t.sandbox.resetAll(),
     resetTuning: () => {
@@ -79,10 +98,15 @@ export async function openDebugPanel(t: DebugTargets) {
   const s = gui.addFolder('Sandbox');
   // Never setValue() this from code: lil-gui would re-run the chassis switch.
   s.add(session, 'player', ARCHETYPE_IDS).name('Your chassis').listen();
+  if (t.setArena) {
+    const arenaOptions = Object.fromEntries(ARENAS.map((a) => [a.label, a.id]));
+    s.add(session, 'arena', arenaOptions).name('Arena (M)').listen();
+  }
   s.add(session, 'dummyBehavior', DUMMY_BEHAVIORS).name('Dummy behaviour').onChange((b: typeof t.sandbox.behavior) => (t.sandbox.behavior = b));
   s.add(session, 'dummyInstability', 0, 300, 1).name('Set dummy Instability %').onFinishChange((v: number) => t.sandbox.setDummyInstability(v));
   s.add(t.sim, 'timeScale', 0.05, 1.5, 0.05).name('Time scale');
   s.add(session, 'shadows');
+  if (t.setBloom) s.add(session, 'bloom').name('Selective bloom');
   s.add(session, 'colliders').name('Show colliders');
   s.add(session, 'reset').name('Reset bots & barriers (R)');
   s.add(session, 'copyTuning').name('Copy tuning JSON');

@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import './style.css';
+import { ARENAS, ARENA_IDS, type ArenaId } from './arenas';
 import { openDebugPanel } from './game/debugPanel';
 import { PlayerController } from './game/playerController';
 import { Sandbox } from './game/sandbox';
@@ -11,38 +12,46 @@ import { BotViews } from './render/botViews';
 import { CameraRig } from './render/cameraRig';
 import { Fx } from './render/fx';
 import { Hud } from './render/hud';
+import { PostPipeline } from './render/postprocessing';
 import { createScene, fitRenderer, refitIfPixelRatioChanged } from './render/scene';
 import { Sfx } from './render/sfx';
 import type { ArchetypeId } from './sim/archetypes';
 import type { SimEvent } from './sim/events';
 
 /**
- * Section 1 sandbox entry point: fixed 120 Hz simulation, interpolated
- * rendering at display rate, everything local (works offline, no network).
+ * Scrap-Velo (Titan Swing) entry point: fixed 120 Hz simulation, interpolated
+ * Three.js r187 rendering with offline PMREM IBL, selective bloom, zero-rig
+ * Blender bot GLBs with modular armor shearing, and 3 playable arenas.
  */
 const app = document.getElementById('app')!;
 const { renderer, scene, sun, sky } = createScene(app);
 const sandbox = new Sandbox();
-const world = sandbox.world;
+let world = sandbox.world;
 const playerId = sandbox.playerId;
 
 const rig = new CameraRig(window.innerWidth / window.innerHeight);
 rig.yaw = world.bots[playerId].yaw;
+const post = new PostPipeline(renderer, scene, rig.camera);
 const input = new InputManager(renderer.domElement);
 const controller = new PlayerController(world, playerId, rig);
 const loop = new SimLoop(input, rig, controller, sandbox);
 const hud = new Hud(app);
 const sfx = new Sfx();
 const fx = new Fx(world);
-const arenaView = new ArenaView(world);
+let arenaView = new ArenaView(world);
 scene.add(arenaView.group, fx.group);
+hud.setArenaName(ARENAS[0].label);
 
-const views = new BotViews(world, scene);
+const views = new BotViews(world, scene, (pos, dir, hullColor, stage) => {
+  fx.armorDebrisBurst(pos, dir, hullColor, stage);
+  sfx.playPlateShear(stage);
+});
 views.sync();
 const renderPosOf = views.renderPosOf;
 
 const frameEvents: SimEvent[] = [];
-world.on((e) => frameEvents.push(e));
+const bindWorldEvents = () => world.on((e) => frameEvents.push(e));
+bindWorldEvents();
 
 let last = performance.now();
 let debugGui: { destroy(): void } | null = null;
@@ -54,9 +63,35 @@ function setChassis(arch: ArchetypeId): void {
   hud.pushFeed(`Chassis: ${arch.toUpperCase()}`);
 }
 
+/** Switches between Orbital Scrapyard, Magnetic Turbine Towers, and Gauntlet Time Trial cleanly. */
+function setArena(id: ArenaId): void {
+  if (id === sandbox.arenaId) return;
+  const showWire = arenaView.wireframeVisible;
+  arenaView.dispose(scene);
+  world = sandbox.setArena(id);
+  frameEvents.length = 0;
+  bindWorldEvents();
+  controller.setWorld(world);
+  fx.setWorld(world);
+  arenaView = new ArenaView(world);
+  if (showWire) arenaView.setWireframe(true);
+  scene.add(arenaView.group);
+  views.setWorld(world);
+  rig.yaw = world.bots[playerId].yaw;
+  rig.lockTarget = -1;
+  const label = ARENAS.find((a) => a.id === id)?.label ?? id;
+  hud.setArenaName(label);
+  hud.pushFeed(`Arena: ${label.toUpperCase()}`);
+  (window as unknown as { scrapVelo: Record<string, unknown> }).scrapVelo.world = world;
+}
+
 // Shell keys.
 input.onUiKey('KeyH', () => hud.toggleHelp());
 input.onUiKey('KeyR', () => sandbox.resetAll());
+input.onUiKey('KeyM', () => {
+  const next = ARENA_IDS[(ARENA_IDS.indexOf(sandbox.arenaId) + 1) % ARENA_IDS.length];
+  setArena(next);
+});
 input.onUiKey('Backquote', async () => {
   if (debugGui) {
     debugGui.destroy();
@@ -68,13 +103,17 @@ input.onUiKey('Backquote', async () => {
     rig,
     input,
     arenaView,
+    getArenaView: () => arenaView,
     sim: loop,
     setChassis,
+    setArena,
     getShadows: () => renderer.shadowMap.enabled,
     setShadows: (on) => {
       renderer.shadowMap.enabled = on;
       sun.castShadow = on;
     },
+    getBloom: () => post.bloomEnabled,
+    setBloom: (on) => post.setBloom(on),
   });
 });
 const chassisKeys: [string, ArchetypeId][] = [
@@ -86,7 +125,10 @@ for (const [code, arch] of chassisKeys) input.onUiKey(code, () => setChassis(arc
 
 wireShell({ overlay: document.getElementById('start')!, input, hud, sfx });
 
-window.addEventListener('resize', () => fitRenderer(renderer, rig.camera));
+window.addEventListener('resize', () => {
+  fitRenderer(renderer, rig.camera);
+  post.syncSize();
+});
 
 const involved = (...ids: number[]) => ids.includes(playerId);
 const sunOffset = new Vector3(60, 90, 40);
@@ -115,7 +157,7 @@ function handleEvents(): void {
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  refitIfPixelRatioChanged(renderer, rig.camera); // monitor moves fire no 'resize'
+  if (refitIfPixelRatioChanged(renderer, rig.camera)) post.syncSize();
 
   loop.frame(dt);
   const alpha = loop.alpha;
@@ -134,10 +176,12 @@ function frame(now: number): void {
   const target = world.bots[playerId].out ? null : world.grappleTarget(playerId, aim, rig.lockTarget);
   hud.update(dt, world, playerId, rig.camera, target, rig.lockTarget, renderPosOf);
 
-  renderer.render(scene, rig.camera);
+  post.render();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// Handy for console tuning and for Section 2/3 teammates poking at state.
-Object.assign(window as unknown as Record<string, unknown>, { scrapVelo: { world, sandbox, rig, renderer } });
+// Handy for console tuning, Playwright visual checks, and Section 2/3 teammates poking at state.
+Object.assign(window as unknown as Record<string, unknown>, {
+  scrapVelo: { world, sandbox, rig, renderer, scene, post, views, setArena, setChassis },
+});

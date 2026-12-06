@@ -1,25 +1,29 @@
 import type { ArchetypeId } from '../sim/archetypes';
 
-/** Matte high-contrast identity (Overview §8): safety orange, cobalt, stark white, charcoal. */
+/**
+ * Canonical Scrap-Velo matte high-contrast visual identity (Overview §8 & Section 3.1):
+ * safety orange, cobalt blue, stark white, and matte charcoal against desaturated industrial steel.
+ */
 export const PALETTE = {
-  safetyOrange: 0xff6a13,
-  cobalt: 0x2457d6,
-  starkWhite: 0xf2f1ec,
-  charcoal: 0x2e3136,
-  steel: 0x7d838b,
-  steelDark: 0x52575e,
-  visor: 0x6ff3ff,
-  heatCool: 0x46e6ff,
-  heatWarm: 0xffb020,
-  heatHot: 0xff2a1a,
-  coolant: 0x45d4ff,
-  forge: 0xff5a1a,
-  rail: 0x3d7bff,
-  barrier: 0xe0a21c,
+  safetyOrange: 0xff5a1f,
+  cobalt: 0x1b6ef3,
+  starkWhite: 0xf2f4f8,
+  charcoal: 0x242830,
+  steel: 0x5c6472,
+  steelDark: 0x3a414c,
+  visor: 0x00e5ff,
+  heatCool: 0x00e5ff,
+  heatWarm: 0xffb000,
+  heatHot: 0xff2a2a,
+  coolant: 0x00e5ff,
+  forge: 0xff5a1f,
+  rail: 0x1b6ef3,
+  barrier: 0xff5a1f,
 };
 
-export const CHASSIS_COLORS: Record<ArchetypeId, { body: number; accent: number }> = {
-  valkyrie: { body: PALETTE.starkWhite, accent: PALETTE.cobalt },
-  strider: { body: PALETTE.safetyOrange, accent: PALETTE.charcoal },
-  anvil: { body: PALETTE.charcoal, accent: PALETTE.safetyOrange },
+/** Aligned with the Section 3.1 Blender bot GLBs (`valkyrie.glb`, `strider.glb`, `anvil.glb`). */
+export const CHASSIS_COLORS: Record<ArchetypeId, { body: number; accent: number; visor: number }> = {
+  valkyrie: { body: PALETTE.safetyOrange, accent: PALETTE.starkWhite, visor: PALETTE.heatCool },
+  strider: { body: PALETTE.cobalt, accent: PALETTE.starkWhite, visor: PALETTE.heatWarm },
+  anvil: { body: PALETTE.charcoal, accent: PALETTE.safetyOrange, visor: PALETTE.heatHot },
 };
