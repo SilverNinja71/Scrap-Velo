@@ -1,6 +1,5 @@
 import {
   AdditiveBlending,
-  BoxGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -19,6 +18,7 @@ import type { Arena } from '../sim/arena';
 import { profileOf, type Bot } from '../sim/bot';
 import { cablePolyline } from '../sim/cableWrap';
 import { muzzle } from '../sim/grapple';
+import { chamferBox, GLOW, glowColor, metal } from './materials';
 import { CHASSIS_COLORS, PALETTE } from './palette';
 
 /**
@@ -28,6 +28,8 @@ import { CHASSIS_COLORS, PALETTE } from './palette';
  * recoil are procedural springs.
  */
 const UP = new Vector3(0, 1, 0);
+/** 0 below `a`, 1 above `b`, linear between. */
+const band = (x: number, a: number, b: number) => Math.min(1, Math.max(0, (x - a) / (b - a)));
 const heatCool = new Color(PALETTE.heatCool);
 const heatWarm = new Color(PALETTE.heatWarm);
 const heatHot = new Color(PALETTE.heatHot);
@@ -78,13 +80,14 @@ export class BotView {
     this.archetype = bot.archetype;
     const r = profileOf(bot).radius;
     const colors = CHASSIS_COLORS[bot.archetype];
-    const bodyMat = new MeshStandardMaterial({ color: colors.body, roughness: 0.7, metalness: 0.05 });
-    const accentMat = new MeshStandardMaterial({ color: colors.accent, roughness: 0.65, metalness: 0.05 });
-    const frameMat = new MeshStandardMaterial({ color: 0x55595f, roughness: 0.6, metalness: 0.1 });
-    this.visorMat = new MeshBasicMaterial({ color: PALETTE.visor });
+    // Metallic armour with an anime Fresnel rim; the gunmetal frame gets no rim so the paint pops.
+    const bodyMat = metal(colors.body, { metalness: 0.88, roughness: 0.3, rim: colors.rim });
+    const accentMat = metal(colors.accent, { metalness: 0.85, roughness: 0.24, rim: colors.rim });
+    const frameMat = metal(PALETTE.gunmetal, { metalness: 0.92, roughness: 0.36 });
+    this.visorMat = new MeshBasicMaterial({ color: glowColor(new Color(), PALETTE.visor) });
 
     const box = (w: number, h: number, d: number, mat: MeshStandardMaterial | MeshBasicMaterial, x: number, y: number, z: number) => {
-      const m = new Mesh(new BoxGeometry(w * r, h * r, d * r), mat);
+      const m = new Mesh(chamferBox(w * r, h * r, d * r, 0.07 * r), mat);
       m.position.set(x * r, y * r, z * r);
       m.castShadow = true;
       this.body.add(m);
@@ -110,12 +113,12 @@ export class BotView {
     launcher.position.set(-0.95 * bulk * r, 0.05 * r, -0.2 * r);
     this.body.add(launcher);
 
-    this.coreMat = new MeshBasicMaterial({ color: 0xffa040 });
+    this.coreMat = new MeshBasicMaterial({ color: glowColor(new Color(), 0xffa040) });
     this.core = new Mesh(new SphereGeometry(0.28 * r, 12, 8), this.coreMat);
     this.core.position.set(0, 0.15 * r, -0.42 * r);
     this.body.add(this.core);
 
-    this.nozzleMat = new MeshBasicMaterial({ color: PALETTE.heatCool });
+    this.nozzleMat = new MeshBasicMaterial({ color: glowColor(new Color(), PALETTE.heatCool) });
     this.flameMat = new MeshBasicMaterial({ color: PALETTE.heatCool, transparent: true, opacity: 0.7, blending: AdditiveBlending, depthWrite: false });
     for (const sx of [-1, 1]) {
       const noz = new Mesh(new CylinderGeometry(0.11 * r, 0.15 * r, 0.3 * r, 10), this.nozzleMat);
@@ -137,7 +140,7 @@ export class BotView {
     this.root.add(this.body, this.parry);
 
     const p = profileOf(bot);
-    this.maceMat = new MeshStandardMaterial({ color: 0x8a9098, roughness: 0.45, metalness: 0.15, emissive: new Color(0) });
+    this.maceMat = metal(0x9aa3ad, { metalness: 0.95, roughness: 0.22, rim: colors.rim });
     this.maceHead = new Mesh(new IcosahedronGeometry(p.maceRadius, 1), this.maceMat);
     this.maceHead.castShadow = true;
     this.chain = new Mesh(new CylinderGeometry(0.05, 0.05, 1, 5), frameMat);
@@ -222,17 +225,20 @@ export class BotView {
     this.core.visible = inst >= 100;
     if (this.core.visible) {
       const flick = inst >= 150 ? 0.6 + 0.4 * Math.sin(this.time * 40) : 0.85 + 0.15 * Math.sin(this.time * 6);
-      this.coreMat.color.setRGB(1 * flick, 0.55 * flick, 0.2 * flick);
+      this.coreMat.color.setRGB(1 * flick, 0.55 * flick, 0.2 * flick).multiplyScalar(GLOW);
     }
-    this.visorMat.color.set(bot.hitstun > 0 ? 0xff4040 : bot.overheat > 0 ? 0xffb020 : PALETTE.visor);
+    glowColor(this.visorMat.color, bot.hitstun > 0 ? PALETTE.heatHot : bot.overheat > 0 ? PALETTE.heatWarm : PALETTE.visor);
 
     // Thruster colour: cyan → amber → red with heat; dead grey when stalled.
     const h = bot.heat / 100;
     const c = this.nozzleMat.color;
     if (bot.overheat > 0) c.setRGB(0.25 + 0.2 * Math.sin(this.time * 30), 0.06, 0.04);
-    else if (h < 0.5) c.copy(heatCool).lerp(heatWarm, h * 2);
-    else c.copy(heatWarm).lerp(heatHot, (h - 0.5) * 2);
-    this.flameMat.color.copy(c);
+    // Spec spectrum: cyan to 59 %, amber 60–84 %, red from 85 % (short blends at the edges).
+    else if (h < 0.6) c.copy(heatCool).lerp(heatWarm, band(h, 0.52, 0.6));
+    else c.copy(heatWarm).lerp(heatHot, band(h, 0.78, 0.85));
+    // Nozzle cores bloom (HDR); the stalled nozzle stays dark. The plume sits just under the threshold.
+    if (bot.overheat <= 0) c.multiplyScalar(GLOW);
+    this.flameMat.color.copy(c).multiplyScalar(0.5);
     const thrust = bot.overheat > 0 ? 0 : Math.min(1, (bot.prevIntent.jet ? 0.8 : 0) + speed / 50 + (bot.jetHeld > 0 ? 0.3 : 0));
     for (const f of this.flames) {
       f.visible = thrust > 0.05;

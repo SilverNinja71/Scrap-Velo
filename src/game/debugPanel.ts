@@ -21,6 +21,9 @@ export interface DebugTargets {
   setChassis: (a: ArchetypeId) => void;
   getShadows: () => boolean;
   setShadows: (on: boolean) => void;
+  /** Selective bloom (post-processing). Optional so tools and tests can omit it. */
+  getBloom?: () => boolean;
+  setBloom?: (on: boolean) => void;
   sim: { timeScale: number };
 }
 
@@ -58,6 +61,12 @@ export async function openDebugPanel(t: DebugTargets) {
     set shadows(on: boolean) {
       t.setShadows(on);
     },
+    get bloom(): boolean {
+      return t.getBloom?.() ?? false;
+    },
+    set bloom(on: boolean) {
+      t.setBloom?.(on);
+    },
     get colliders(): boolean {
       return t.arenaView.wireframeVisible;
     },
@@ -83,6 +92,7 @@ export async function openDebugPanel(t: DebugTargets) {
   s.add(session, 'dummyInstability', 0, 300, 1).name('Set dummy Instability %').onFinishChange((v: number) => t.sandbox.setDummyInstability(v));
   s.add(t.sim, 'timeScale', 0.05, 1.5, 0.05).name('Time scale');
   s.add(session, 'shadows');
+  if (t.getBloom) s.add(session, 'bloom');
   s.add(session, 'colliders').name('Show colliders');
   s.add(session, 'reset').name('Reset bots & barriers (R)');
   s.add(session, 'copyTuning').name('Copy tuning JSON');

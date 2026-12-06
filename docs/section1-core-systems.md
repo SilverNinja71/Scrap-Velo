@@ -312,7 +312,13 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
   - `overheat`, `coolantVent`, `forgeBoost`, `railStart` / `railEnd`, `ringOut`
   - `src/render/fx.ts` and `sfx.ts` are fixed-cost placeholders that show the wiring.
   - `fx.ts`, `botView.ts` and `hud.ts` keep their per-frame paths allocation-free with scratch objects; replacements should do the same.
-- **Budget today**: the greybox scene is 194 draw calls and 10.5k triangles. Final art should instance repeated props (barges, rails, debris) to keep a laptop at 60 fps.
+- **Look** (visual-direction pass): shared materials and post live in `src/render/materials.ts`, `environment.ts`, `post.ts` and `backdrop.ts`.
+  - Armour uses `metal()`: metalness 0.85–0.95, roughness 0.18–0.40, an optional Fresnel rim (cyan `#38BDF8` or amber `#FF7A1A`) and a soft knee that keeps lit surfaces just under luminance 1.0.
+  - Bloom threshold is 1.0 on a half-float target, so only colours built with `GLOW` (visors, thruster cores, reactor rings, sparks, aviation lights) bloom. A new glowing part should use `glowColor()`; anything else should use `metal()`.
+  - Reflections come from a PMREM-baked studio environment (`createEnvironment`), built once at startup.
+  - Distant megastructures use their own reduced haze (`HAZE`), so they stay visible through `FogExp2`.
+  - The tuning panel has a `bloom` toggle for comparison.
+- **Budget today**: the greybox scene is 206 draw calls and 63k triangles, plus about 10 full-screen bloom passes. Final art should instance repeated props (barges, rails, debris) to keep a laptop at 60 fps.
 
 ## Not done yet / next steps
 

@@ -1,6 +1,5 @@
 import {
   AdditiveBlending,
-  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -11,7 +10,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
   Points,
   PointsMaterial,
   Quaternion,
@@ -21,6 +19,7 @@ import {
 } from 'three';
 import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
+import { chamferBox, GLOW, metal } from './materials';
 import { PALETTE } from './palette';
 
 /**
@@ -69,11 +68,13 @@ export class Fx {
       new PointsMaterial({ size: 0.35, map: dotTexture(), vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }),
     );
     sparks.frustumCulled = false;
+    // Sparks are HDR so they bloom (visual-direction spec: only visors, thrusters, cores and sparks glow).
+    (sparks.material as PointsMaterial).color.setScalar(GLOW);
     this.group.add(sparks);
 
     this.debris = new InstancedMesh(
-      new BoxGeometry(0.6, 0.6, 0.6),
-      new MeshStandardMaterial({ color: PALETTE.barrier, roughness: 0.7, metalness: 0.3 }),
+      chamferBox(0.6, 0.6, 0.6, 0.06),
+      metal(PALETTE.barrier, { metalness: 0.85, roughness: 0.32 }),
       MAX_DEBRIS,
     );
     this.debris.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -90,7 +91,7 @@ export class Fx {
     this.group.add(this.debris);
 
     for (let i = 0; i < MAX_RINGS; i++) {
-      const mat = new MeshBasicMaterial({ color: 0xfff0d0, transparent: true, opacity: 0, blending: AdditiveBlending, side: DoubleSide, depthWrite: false });
+      const mat = new MeshBasicMaterial({ color: new Color(0xfff0d0).multiplyScalar(1.6), transparent: true, opacity: 0, blending: AdditiveBlending, side: DoubleSide, depthWrite: false });
       const mesh = new Mesh(new RingGeometry(0.85, 1, 48), mat);
       mesh.visible = false;
       this.group.add(mesh);
