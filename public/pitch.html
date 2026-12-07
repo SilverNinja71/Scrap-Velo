@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SCRAP-VELO (Titan Swing) — $100k Vertical Slice Pitch Deck</title>
+  <style>
+    :root {
+      --bg-deep: #14171D;
+      --bg-charcoal: #242830;
+      --bg-steel: #3A414C;
+      --bg-panel: #1B1F27;
+      --orange: #FF5A1F;
+      --cobalt: #1B6EF3;
+      --white: #F2F4F8;
+      --muted: #A4AEBF;
+      --cyan: #00E5FF;
+      --amber: #FFB000;
+      --red: #FF2A2A;
+      --border: rgba(242, 244, 248, 0.12);
+      --border-strong: rgba(242, 244, 248, 0.24);
+      --font-display: "Bahnschrift", "DIN Alternate", "Eurostile", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-body: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", "Consolas", ui-monospace, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-deep);
+      color: var(--white);
+      font-family: var(--font-body);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle tactical grid backdrop */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(242, 244, 248, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(242, 244, 248, 0.03) 1px, transparent 1px);
+      background-size: 48px 48px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .deck-shell {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* Top telemetry bar */
+    .top-bar {
+      height: 52px;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: rgba(20, 23, 29, 0.92);
+      flex-shrink: 0;
+    }
+
+    .brand-tag {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      font-size: 0.92rem;
+      text-transform: uppercase;
+    }
+
+    .brand-pip {
+      width: 10px;
+      height: 10px;
+      background: var(--orange);
+      box-shadow: 0 0 10px rgba(255, 90, 31, 0.65);
+    }
+
+    .brand-sub {
+      color: var(--muted);
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      font-size: 0.78rem;
+      font-family: var(--font-mono);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .pill-btn {
+      background: var(--bg-charcoal);
+      color: var(--white);
+      border: 1px solid var(--border-strong);
+      padding: 6px 12px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      border-radius: 3px;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .pill-btn:hover {
+      background: var(--bg-steel);
+      border-color: var(--white);
+    }
+
+    .pill-btn.active {
+      background: var(--orange);
+      border-color: var(--orange);
+      color: #14171D;
+      font-weight: 700;
+    }
+
+    .slide-counter {
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--cyan);
+      min-width: 68px;
+      text-align: right;
+    }
+
+    /* Slide stage */
+    .stage {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 32px 48px 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateX(28px);
+      transition: opacity 0.28s ease, transform 0.28s ease, visibility 0.28s ease;
+      overflow-y: auto;
+    }
+
+    .slide.active {
+      opacity: 1;
+      visibility: visible;
+      transform: translateX(0);
+    }
+
+    .slide-inner {
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+      height: 100%;
+      justify-content: center;
+    }
+
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--orange);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .kicker::before {
+      content: "";
+      display: inline-block;
+      width: 18px;
+      height: 2px;
+      background: var(--orange);
+    }
+
+    h1 {
+      font-family: var(--font-display);
+      font-size: clamp(2.4rem, 4.4vw, 3.8rem);
+      font-weight: 900;
+      line-height: 1.04;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    h2 {
+      font-family: var(--font-display);
+      font-size: clamp(1.7rem, 2.8vw, 2.45rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: 0.015em;
+      text-transform: uppercase;
+    }
+
+    h3 {
+      font-family: var(--font-display);
+      font-size: 1.08rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .lead {
+      font-size: clamp(1rem, 1.35vw, 1.18rem);
+      color: var(--muted);
+      line-height: 1.5;
+      max-width: 860px;
+    }
+
+    /* Layout helpers */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .split-60-40 {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 24px;
+      align-items: center;
+    }
+
+    .split-45-55 {
+      display: grid;
+      grid-template-columns: 0.95fr 1.15fr;
+      gap: 24px;
+      align-items: stretch;
+    }
+
+    .card {
+      background: var(--bg-charcoal);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 20px 22px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card.accent-orange { border-top: 3px solid var(--orange); }
+    .card.accent-cobalt { border-top: 3px solid var(--cobalt); }
+    .card.accent-cyan { border-top: 3px solid var(--cyan); }
+    .card.accent-amber { border-top: 3px solid var(--amber); }
+    .card.accent-red { border-top: 3px solid var(--red); }
+    .card.accent-white { border-top: 3px solid var(--white); }
+
+    .card-dark {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 16px 18px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 6px 11px;
+      border-radius: 3px;
+      background: var(--bg-charcoal);
+      border: 1px solid var(--border-strong);
+      color: var(--white);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .badge.orange { background: rgba(255, 90, 31, 0.16); border-color: var(--orange); color: var(--orange); }
+    .badge.cobalt { background: rgba(27, 110, 243, 0.18); border-color: var(--cobalt); color: #79ADFF; }
+    .badge.cyan { background: rgba(0, 229, 255, 0.14); border-color: var(--cyan); color: var(--cyan); }
+    .badge.amber { background: rgba(255, 176, 0, 0.15); border-color: var(--amber); color: var(--amber); }
+    .badge.red { background: rgba(255, 42, 42, 0.16); border-color: var(--red); color: #FF7B7B; }
+
+    /* Clean lists & tables */
+    ul.clean-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    ul.clean-list li {
+      position: relative;
+      padding-left: 18px;
+      font-size: 0.94rem;
+      line-height: 1.45;
+      color: #DCE2EC;
+    }
+
+    ul.clean-list li::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      width: 7px;
+      height: 7px;
+      background: var(--orange);
+    }
+
+    ul.clean-list.cobalt-dots li::before { background: var(--cobalt); }
+    ul.clean-list.cyan-dots li::before { background: var(--cyan); }
+
+    table.spec-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    table.spec-table th {
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-strong);
+      background: rgba(58, 65, 76, 0.35);
+    }
+
+    table.spec-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--white);
+      vertical-align: top;
+      line-height: 1.4;
+    }
+
+    table.spec-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+    }
+
+    .text-orange { color: var(--orange); }
+    .text-cobalt { color: #6EA5FF; }
+    .text-cyan { color: var(--cyan); }
+    .text-amber { color: var(--amber); }
+    .text-red { color: var(--red); }
+    .text-muted { color: var(--muted); }
+
+    /* Stat bars for Slide 5 */
+    .stat-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .stat-row {
+      display: grid;
+      grid-template-columns: 98px 1fr 38px;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+    }
+
+    .stat-track {
+      height: 8px;
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .stat-fill {
+      height: 100%;
+      border-radius: 1px;
+    }
+
+    /* Damage stage bar */
+    .damage-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .damage-node {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--white);
+      padding: 10px 12px;
+      border-radius: 3px;
+    }
+
+    .damage-node.d1 { border-left-color: var(--cyan); }
+    .damage-node.d2 { border-left-color: var(--amber); }
+    .damage-node.d3 { border-left-color: var(--orange); }
+    .damage-node.d4 { border-left-color: var(--red); }
+
+    .damage-pct {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 0.85rem;
+      margin-bottom: 3px;
+    }
+
+    .damage-desc {
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    /* CTA banner Slide 10 */
+    .cta-bar {
+      background: linear-gradient(90deg, rgba(255, 90, 31, 0.22), rgba(27, 110, 243, 0.22));
+      border: 1px solid var(--orange);
+      border-radius: 4px;
+      padding: 18px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .cta-ask {
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .cta-pill {
+      background: var(--orange);
+      color: #14171D;
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 0.88rem;
+      padding: 10px 18px;
+      border-radius: 3px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    /* Speaker Notes Drawer */
+    .notes-drawer {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 58px;
+      background: rgba(20, 23, 29, 0.97);
+      border-top: 2px solid var(--orange);
+      padding: 18px 36px;
+      transform: translateY(120%);
+      transition: transform 0.24s ease;
+      z-index: 20;
+      box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.6);
+    }
+
+    .notes-drawer.open {
+      transform: translateY(0);
+    }
+
+    .notes-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .notes-label {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--orange);
+    }
+
+    .notes-text {
+      max-width: 1120px;
+      font-size: 0.98rem;
+      line-height: 1.55;
+      color: var(--white);
+    }
+
+    /* Bottom Navigation Bar */
+    .bottom-bar {
+      height: 58px;
+      padding: 0 28px;
+      border-top: 1px solid var(--border);
+      background: rgba(20, 23, 29, 0.95);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 25;
+    }
+
+    .progress-track {
+      position: absolute;
+      top: -2px;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--bg-charcoal);
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 10%;
+      background: linear-gradient(90deg, var(--cobalt), var(--orange));
+      transition: width 0.25s ease;
+    }
+
+    .nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 28px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--bg-steel);
+      border: none;
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.18s ease;
+    }
+
+    .dot:hover {
+      background: var(--muted);
+    }
+
+    .dot.active {
+      background: var(--orange);
+      transform: scaleY(1.25);
+    }
+
+    .hint-text {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+
+    svg.diagram {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    @media (max-width: 980px) {
+      .slide { padding: 20px 22px; }
+      .grid-2, .grid-3, .grid-4, .split-60-40, .split-45-55, .damage-strip {
+        grid-template-columns: 1fr;
+      }
+      .hint-text { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="deck-shell">
+    <!-- Top Chrome -->
+    <header class="top-bar">
+      <div class="brand-tag">
+        <span class="brand-pip"></span>
+        <span>SCRAP-VELO</span>
+        <span class="brand-sub">// TITAN SWING · $100K VERTICAL SLICE PITCH</span>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="pill-btn" id="notesToggleBtn" title="Toggle Speaker Notes (N)">[N] Notes</button>
+        <button type="button" class="pill-btn" id="fullscreenBtn" title="Toggle Fullscreen (F)">[F] Full</button>
+        <span class="slide-counter" id="slideCounter">01 / 10</span>
+      </div>
+    </header>
+
+    <!-- Slide Deck Stage -->
+    <main class="stage" id="deckStage">
+
+      <!-- SLIDE 1: Title & One-Line Hook -->
+      <section class="slide active" data-slide="1" data-notes="Good afternoon. Scrap-Velo, also pitched under the working subtitle Titan Swing, is a high-velocity aerial mech arena brawler where speed is both your weapon and your survival. Picture the ring-out tension of Super Smash Bros. combined with high-speed magnetic grapple swinging and the instant readability of Rocket League. We are raising one hundred thousand dollars to deliver a polished six-month vertical slice built from day one to generate organic viral clips and hook any judge within thirty seconds of picking up a controller.">
+        <div class="slide-inner">
+          <div class="split-60-40">
+            <div style="display:flex; flex-direction:column; gap:18px;">
+              <div class="kicker">Slide 01 · $100,000 Vertical Slice Pitch</div>
+              <h1>SCRAP-VELO<br /><span class="text-orange">VELOCITY IS YOUR WEAPON.</span></h1>
+              <p class="lead">A 2-to-4 player aerial mech arena brawler where players grapple-swing stylized combat bots at <strong style="color:#F2F4F8;">100 mph</strong> to shatter rivals out of floating orbital scrapyards.</p>
+              <div class="badge-row">
+                <span class="badge orange">$100,000 Ask</span>
+                <span class="badge cobalt">6-Month Vertical Slice</span>
+                <span class="badge cyan">120Hz Physics · 60–120 FPS</span>
+                <span class="badge">PC / Steam · Controller-First</span>
+              </div>
+              <div class="card-dark" style="border-left:3px solid var(--cobalt); margin-top:4px;">
+                <div class="mono" style="font-size:0.78rem; color:var(--cyan); margin-bottom:4px;">ONE-LINE GENRE FUSION</div>
+                <div style="font-size:0.96rem; line-height:1.45; color:#F2F4F8;"><strong>Super Smash Bros.</strong> Instability ring-outs + <strong>Attack on Titan</strong> pendulum grapple slingshots + <strong>Rocket League</strong> aerial sport precision.</div>
+              </div>
+            </div>
+
+            <div class="card" style="padding:16px; background:var(--bg-panel);">
+              <svg class="diagram" viewBox="0 0 460 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Scrap-Velo orbital grapple slingshot hero illustration">
+                <rect x="0" y="0" width="460" height="360" fill="#14171D" rx="4" />
+                <!-- Industrial Steel floating rings -->
+                <ellipse cx="230" cy="278" rx="185" ry="44" fill="none" stroke="#3A414C" stroke-width="18" />
+                <ellipse cx="230" cy="278" rx="185" ry="44" fill="none" stroke="#242830" stroke-width="6" stroke-dasharray="14 8" />
+                <!-- Crane anchor pylon -->
+                <rect x="332" y="34" width="26" height="118" fill="#3A414C" stroke="#242830" stroke-width="2" />
+                <rect x="320" y="42" width="50" height="14" fill="#242830" />
+                <circle cx="345" cy="64" r="10" fill="#1B6EF3" />
+                <circle cx="345" cy="64" r="18" fill="none" stroke="#00E5FF" stroke-width="2" stroke-dasharray="4 4" />
+                <!-- Velocity arc trail -->
+                <path d="M 52 252 Q 168 308 264 176" fill="none" stroke="#FF5A1F" stroke-width="12" stroke-linecap="round" opacity="0.28" />
+                <path d="M 74 246 Q 176 294 264 176" fill="none" stroke="#FF5A1F" stroke-width="4" stroke-linecap="round" />
+                <!-- Magnetic grapple tether -->
+                <line x1="345" y1="64" x2="264" y2="176" stroke="#1B6EF3" stroke-width="3.5" />
+                <line x1="345" y1="64" x2="264" y2="176" stroke="#00E5FF" stroke-width="1.2" stroke-dasharray="6 6" />
+                <!-- Stylized Strider silhouette mid-swing -->
+                <g transform="translate(264,176) rotate(-26)">
+                  <rect x="-18" y="-22" width="36" height="40" rx="5" fill="#1B6EF3" stroke="#F2F4F8" stroke-width="2" />
+                  <rect x="-14" y="-34" width="28" height="14" rx="3" fill="#242830" stroke="#F2F4F8" stroke-width="1.5" />
+                  <rect x="-9" y="-30" width="18" height="6" rx="2" fill="#00E5FF" />
+                  <!-- Thruster flame -->
+                  <polygon points="-14,18 0,46 14,18" fill="#00E5FF" opacity="0.9" />
+                  <polygon points="-7,18 0,34 7,18" fill="#F2F4F8" />
+                </g>
+                <!-- Kinetic Mace swung ahead -->
+                <line x1="286" y1="164" x2="364" y2="188" stroke="#F2F4F8" stroke-width="2.5" />
+                <circle cx="372" cy="190" r="16" fill="#242830" stroke="#FF5A1F" stroke-width="3" />
+                <circle cx="372" cy="190" r="6" fill="#FF5A1F" />
+                <!-- Telemetry HUD corner callouts -->
+                <rect x="18" y="18" width="144" height="52" rx="3" fill="#242830" stroke="#3A414C" />
+                <text x="28" y="37" fill="#00E5FF" font-family="monospace" font-size="11" font-weight="700">VELOCITY LOCK</text>
+                <text x="28" y="59" fill="#F2F4F8" font-family="monospace" font-size="20" font-weight="800">92.4 MPH</text>
+                <rect x="292" y="294" width="150" height="48" rx="3" fill="#242830" stroke="#FF5A1F" />
+                <text x="302" y="313" fill="#FF5A1F" font-family="monospace" font-size="11" font-weight="700">IMPACT PAYOFF</text>
+                <text x="302" y="332" fill="#F2F4F8" font-family="monospace" font-size="13" font-weight="700">60ms HIT-STOP</text>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 2: Core Loop — Velocity as Weaponry -->
+      <section class="slide" data-slide="2" data-notes="In most arena brawlers, players stand still and trade light attacks to chip down a health bar. Scrap-Velo flips that math completely. Every bot tracks Chassis Instability from zero to three hundred percent plus, and your impact speed multiplies both Instability gain and knockback force. A stationary mace swing under fifteen miles per hour barely nudges a rival. Latch a magnetic grapple, reel in to whip past eighty miles per hour, and land a diving mace strike, and you trigger a sixty-millisecond hit-stop freeze frame that blasts your opponent straight through a sixty-five-mile-per-hour destructible barrier into the void.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 02 · Core Combat Loop</div>
+            <h2>MOMENTUM EQUALS DAMAGE — <span class="text-cyan">NO HP BARS, ONLY RING-OUTS</span></h2>
+          </div>
+
+          <div class="card" style="padding:18px 22px;">
+            <svg class="diagram" viewBox="0 0 1120 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Speed to kinetic damage threshold chart">
+              <rect x="0" y="0" width="1120" height="170" fill="#1B1F27" rx="4" />
+              <!-- Baseline track -->
+              <rect x="40" y="78" width="1040" height="18" rx="3" fill="#242830" stroke="#3A414C" />
+              <!-- Segment 1: <15 mph -->
+              <rect x="40" y="78" width="180" height="18" rx="3" fill="#3A414C" />
+              <!-- Segment 2: 15-64 mph -->
+              <rect x="220" y="78" width="380" height="18" fill="#1B6EF3" />
+              <!-- Segment 3: 65-79 mph -->
+              <rect x="600" y="78" width="180" height="18" fill="#FFB000" />
+              <!-- Segment 4: 80-90+ mph -->
+              <rect x="780" y="78" width="300" height="18" rx="3" fill="#FF5A1F" />
+              <!-- Markers -->
+              <line x1="220" y1="54" x2="220" y2="112" stroke="#A4AEBF" stroke-width="2" />
+              <text x="44" y="42" fill="#A4AEBF" font-family="monospace" font-size="13" font-weight="700">UNDER 15 MPH</text>
+              <text x="44" y="136" fill="#A4AEBF" font-family="sans-serif" font-size="13">Light tap · Minimal Instability</text>
+
+              <line x1="600" y1="48" x2="600" y2="118" stroke="#FFB000" stroke-width="2.5" />
+              <text x="600" y="38" fill="#FFB000" font-family="monospace" font-size="14" font-weight="800" text-anchor="middle">65 MPH (29.1 m/s)</text>
+              <text x="600" y="138" fill="#FFB000" font-family="sans-serif" font-size="13" font-weight="700" text-anchor="middle">Shatters Perimeter Barriers</text>
+
+              <line x1="780" y1="48" x2="780" y2="118" stroke="#FF5A1F" stroke-width="3" />
+              <text x="780" y="38" fill="#FF5A1F" font-family="monospace" font-size="14" font-weight="800" text-anchor="middle">80+ MPH (35.8+ m/s)</text>
+              <text x="780" y="138" fill="#F2F4F8" font-family="sans-serif" font-size="13" font-weight="700" text-anchor="middle">60ms Hit-Stop · Lethal Ring-Out</text>
+
+              <line x1="990" y1="48" x2="990" y2="118" stroke="#00E5FF" stroke-width="2.5" />
+              <text x="990" y="38" fill="#00E5FF" font-family="monospace" font-size="14" font-weight="800" text-anchor="middle">90+ MPH (40.2+ m/s)</text>
+              <text x="990" y="138" fill="#00E5FF" font-family="sans-serif" font-size="13" font-weight="700" text-anchor="middle">Forge Vent / Grind Rail Boost</text>
+            </svg>
+          </div>
+
+          <div class="grid-3">
+            <div class="card accent-cobalt">
+              <h3>1. Grapple &amp; Sling</h3>
+              <p style="font-size:0.92rem; color:#DCE2EC; line-height:1.45;">Latch onto turbine pillars, cargo cranes, or directly onto rival hulls. Reel in with <strong>LT</strong> to tighten orbit radius and spike tangential speed.</p>
+            </div>
+            <div class="card accent-orange">
+              <h3>2. Kinetic Impact (60ms)</h3>
+              <p style="font-size:0.92rem; color:#DCE2EC; line-height:1.45;">Swing the tethered mace along your velocity vector. At <strong>80+ mph</strong>, impact triggers a <strong>60ms freeze-frame</strong>, radial shockwave, and layered clang + sub-drop.</p>
+            </div>
+            <div class="card accent-red">
+              <h3>3. Instability Ring-Out</h3>
+              <p style="font-size:0.92rem; color:#DCE2EC; line-height:1.45;"><strong>Chassis Instability (0–300%+)</strong> amplifies knockback on every collision, blasting rivals through <strong>65 mph</strong> barriers into the orbital void.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 3: Why Robots & Zero-Rig Production Speed -->
+      <section class="slide" data-slide="3" data-notes="Choosing stylized industrial robots is both a gameplay multiplier and a production superpower. Mechanically, metallic hulls justify magnetic chassis latches, modular armor shearing, and thermal exhaust states. From a budget standpoint, rigid-body joints and procedural spring physics let us skip organic rigging and skinning completely. Using Tripo 3D part splitting, Meshy smart topology, and Blender cleanup, we ship three expressive, destructible combat bots in weeks instead of quarters—leaving forty percent of our budget free to perfect core physics and game feel.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 03 · Production Advantage</div>
+            <h2>WHY ROBOTS: <span class="text-orange">BETTER MECHANICS &amp; ZERO-RIG SPEED</span></h2>
+          </div>
+
+          <div class="split-45-55">
+            <div class="card" style="background:var(--bg-panel); justify-content:center;">
+              <svg class="diagram" viewBox="0 0 420 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Exploded rigid-body modular robot parts diagram">
+                <rect x="0" y="0" width="420" height="310" fill="#14171D" rx="4" />
+                <text x="18" y="28" fill="#00E5FF" font-family="monospace" font-size="12" font-weight="700">ZERO-RIG RIGID-BODY HIERARCHY</text>
+                <!-- Head / Visor -->
+                <rect x="172" y="48" width="76" height="34" rx="4" fill="#242830" stroke="#F2F4F8" stroke-width="2" />
+                <rect x="186" y="59" width="48" height="12" rx="2" fill="#00E5FF" />
+                <line x1="252" y1="64" x2="306" y2="64" stroke="#00E5FF" stroke-dasharray="3 3" />
+                <text x="312" y="68" fill="#F2F4F8" font-family="monospace" font-size="11">VISOR EYES</text>
+                <!-- Core Chassis -->
+                <rect x="158" y="102" width="104" height="92" rx="6" fill="#242830" stroke="#1B6EF3" stroke-width="2.5" />
+                <circle cx="210" cy="148" r="20" fill="#14171D" stroke="#FF5A1F" stroke-width="3" />
+                <circle cx="210" cy="148" r="9" fill="#FF5A1F" />
+                <line x1="264" y1="148" x2="306" y2="148" stroke="#FF5A1F" stroke-dasharray="3 3" />
+                <text x="312" y="152" fill="#FF5A1F" font-family="monospace" font-size="11">REACTOR CORE</text>
+                <!-- Detachable Left Pauldron -->
+                <polygon points="84,102 138,94 138,144 92,152" fill="#FF5A1F" stroke="#F2F4F8" stroke-width="1.8" />
+                <line x1="138" y1="118" x2="156" y2="118" stroke="#FFB000" stroke-width="2" stroke-dasharray="4 3" />
+                <text x="20" y="124" fill="#FFB000" font-family="monospace" font-size="11">SHEAR 50%</text>
+                <!-- Detachable Right Pauldron -->
+                <polygon points="282,94 336,102 328,152 282,144" fill="#FF5A1F" stroke="#F2F4F8" stroke-width="1.8" />
+                <line x1="264" y1="118" x2="282" y2="118" stroke="#FFB000" stroke-width="2" stroke-dasharray="4 3" />
+                <!-- Thruster Pack / Legs -->
+                <rect x="166" y="212" width="34" height="58" rx="4" fill="#3A414C" stroke="#F2F4F8" stroke-width="1.5" />
+                <rect x="220" y="212" width="34" height="58" rx="4" fill="#3A414C" stroke="#F2F4F8" stroke-width="1.5" />
+                <polygon points="172,270 183,296 194,270" fill="#00E5FF" />
+                <polygon points="226,270 237,296 248,270" fill="#00E5FF" />
+                <text x="266" y="286" fill="#00E5FF" font-family="monospace" font-size="11">DIEGETIC HEAT JETS</text>
+              </svg>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:14px;">
+              <div class="card accent-orange">
+                <h3>Gameplay Multipliers Only Robots Allow</h3>
+                <ul class="clean-list">
+                  <li><strong>Magnetic Rival Latches:</strong> Winch cables snap straight onto metallic hulls for 360-degree wrecking-ball orbits.</li>
+                  <li><strong>Physical Armor Shearing:</strong> Detachable rigid plates fly off cleanly at 50%, 100%, and 150%+ Instability.</li>
+                  <li><strong>Matte 100 MPH Readability:</strong> Flat matte paint (Roughness 0.75–0.85) pops cleanly against desaturated <span class="mono">#3A414C</span> steel.</li>
+                </ul>
+              </div>
+              <div class="card accent-cobalt">
+                <h3>Lean AI-Assisted Zero-Rig Pipeline</h3>
+                <ul class="clean-list cobalt-dots">
+                  <li><strong>Zero Organic Skinning / Mocap:</strong> Procedural spring banking, recoil, and glowing visor eyes deliver full charm at a fraction of character cost.</li>
+                  <li><strong>Tripo 3D + Meshy + Blender:</strong> Tripo Part Splitting separates 5K–15K quad bots into shearable armor plates; Meshy Smart Topology outputs 1K–3K arena props straight to GLB.</li>
+                  <li><strong>ElevenLabs 48kHz WAV Audio:</strong> Layered metallic clangs, sub-drops, and broadcast announcer lines generated in hours.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 4: Controls, Counterplay & High Skill Ceiling -->
+      <section class="slide" data-slide="4" data-notes="High-speed grapple games fail if controls feel chaotic or if latching onto an enemy creates an inescapable loop. We built controller-first parity where triggers own traversal and bumpers own combat. Every offensive tool has a crisp, high-stakes counter: an EMP Cable-Snap severs rival tethers with a one-point-five-second winch stun, a tight sub-three-hundred-millisecond Magnetic Pulse Parry reflects half of an attacker's velocity back at them with a four-second whiff penalty, and an Air-Brake Dodge burns twenty-five percent heat to save yourself at the ledge. When two maces collide head-on, an eighty-millisecond kinetic clash resets neutral with a shower of sparks.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 04 · Controls &amp; Counterplay</div>
+            <h2>PICK UP IN 30 SECONDS. <span class="text-cobalt">MASTER A KINETIC MIND-GAME.</span></h2>
+          </div>
+
+          <div class="card" style="padding:14px 18px;">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>Controller / M&amp;K</th>
+                  <th>Action</th>
+                  <th>Combat &amp; Traversal Function</th>
+                  <th>Exact Tuning Window</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono text-cobalt"><strong>RT / LMB</strong></td>
+                  <td>Magnetic Grapple</td>
+                  <td>Fire &amp; hold cable on steel or rival hulls; release to preserve tangential slingshot speed</td>
+                  <td class="mono">R3 Soft Target-Lock</td>
+                </tr>
+                <tr>
+                  <td class="mono text-cobalt"><strong>LT / RMB</strong></td>
+                  <td>Tether Reel-In</td>
+                  <td>Shorten or extend cable mid-swing to tighten orbit radius and spike angular velocity</td>
+                  <td class="mono">120Hz Constraint Sim</td>
+                </tr>
+                <tr>
+                  <td class="mono text-orange"><strong>RB / E</strong></td>
+                  <td>Kinetic Mace</td>
+                  <td>Swing tethered mace along velocity vector; simultaneous hits trigger mutual shockwave</td>
+                  <td class="mono text-orange">60ms Hit / 80ms Clash</td>
+                </tr>
+                <tr>
+                  <td class="mono text-cyan"><strong>LB Tap / Q Tap</strong></td>
+                  <td>EMP Cable-Snap</td>
+                  <td>Sever an enemy grapple latched to your chassis; prevents inescapable infinite orbits</td>
+                  <td class="mono text-cyan">1.5s Winch Stun</td>
+                </tr>
+                <tr>
+                  <td class="mono text-amber"><strong>LB Hold / Q Hold</strong></td>
+                  <td>Magnetic Parry</td>
+                  <td>Deflect incoming 80 mph mace blow and convert 50% of attacker speed into self-recoil</td>
+                  <td class="mono text-amber">Under 0.3s · 4.0s Miss CD</td>
+                </tr>
+                <tr>
+                  <td class="mono text-red"><strong>B / Circle / Shift</strong></td>
+                  <td>Air-Brake Dodge</td>
+                  <td>Sharp lateral retro-thruster evade to sidestep dives or recover back to arena rim</td>
+                  <td class="mono text-red">25% Heat Cost</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid-4">
+            <div class="card-dark" style="border-top:2px solid var(--cyan);">
+              <div class="mono text-cyan" style="font-size:1.35rem; font-weight:800;">1.5s</div>
+              <div style="font-size:0.82rem; color:var(--muted);">EMP winch stun breaks enemy grapple loops cleanly</div>
+            </div>
+            <div class="card-dark" style="border-top:2px solid var(--amber);">
+              <div class="mono text-amber" style="font-size:1.35rem; font-weight:800;">&lt;0.3s / 4.0s</div>
+              <div style="font-size:0.82rem; color:var(--muted);">High-risk parry window with punishing whiff cooldown</div>
+            </div>
+            <div class="card-dark" style="border-top:2px solid var(--red);">
+              <div class="mono text-red" style="font-size:1.35rem; font-weight:800;">25% HEAT</div>
+              <div style="font-size:0.82rem; color:var(--muted);">Air-Brake Dodge trades thermal margin for survival</div>
+            </div>
+            <div class="card-dark" style="border-top:2px solid var(--orange);">
+              <div class="mono text-orange" style="font-size:1.35rem; font-weight:800;">80ms CLASH</div>
+              <div style="font-size:0.82rem; color:var(--muted);">Mace-to-Mace neutral reset with spark shockwave</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 5: Chassis Archetypes & Modular Damage Readability -->
+      <section class="slide" data-slide="5" data-notes="Spectators watching a ten-second clip should understand who is winning without squinting at tiny corner meters. Each of our three chassis archetypes—Valkyrie, Strider, and Anvil—carries an unmistakable silhouette and matte primary color. As Instability climbs, physical armor plates shear right off the robot. At fifty percent, outer pauldrons fly away; at one hundred percent, the glowing reactor core cracks open; and above one hundred fifty percent, continuous arcs and smoke trails tell every player and viewer that the next clean strike ends the stock.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 05 · Roster &amp; Visual Readability</div>
+            <h2>THREE CHASSIS ARCHETYPES. <span class="text-orange">ZERO HEALTH-BAR CLUTTER.</span></h2>
+          </div>
+
+          <div class="grid-3">
+            <!-- Valkyrie -->
+            <div class="card accent-orange">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>VALKYRIE</h3>
+                <span class="badge orange">LIGHT · #FF5A1F</span>
+              </div>
+              <p style="font-size:0.86rem; color:var(--muted); line-height:1.4;">Whip-fast orbital harasser with long tether and rapid passive cooling. Dominates Core Dunk carries &amp; Gauntlet runs.</p>
+              <div class="stat-group">
+                <div class="stat-row"><span>SPEED</span><div class="stat-track"><div class="stat-fill" style="width:95%; background:#FF5A1F;"></div></div><span>95</span></div>
+                <div class="stat-row"><span>MASS/RES</span><div class="stat-track"><div class="stat-fill" style="width:35%; background:#FF5A1F;"></div></div><span>35</span></div>
+                <div class="stat-row"><span>HEAT CAP</span><div class="stat-track"><div class="stat-fill" style="width:45%; background:#00E5FF;"></div></div><span>45</span></div>
+                <div class="stat-row"><span>TETHER</span><div class="stat-track"><div class="stat-fill" style="width:92%; background:#F2F4F8;"></div></div><span>92</span></div>
+              </div>
+            </div>
+
+            <!-- Strider -->
+            <div class="card accent-cobalt">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>STRIDER</h3>
+                <span class="badge cobalt">BALANCED · #1B6EF3</span>
+              </div>
+              <p style="font-size:0.86rem; color:var(--muted); line-height:1.4;">All-rounder built for instant 30-second judge onboarding, clean rail-grind efficiency, and versatile 2v2 skirmishes.</p>
+              <div class="stat-group">
+                <div class="stat-row"><span>SPEED</span><div class="stat-track"><div class="stat-fill" style="width:74%; background:#1B6EF3;"></div></div><span>74</span></div>
+                <div class="stat-row"><span>MASS/RES</span><div class="stat-track"><div class="stat-fill" style="width:65%; background:#1B6EF3;"></div></div><span>65</span></div>
+                <div class="stat-row"><span>HEAT CAP</span><div class="stat-track"><div class="stat-fill" style="width:70%; background:#00E5FF;"></div></div><span>70</span></div>
+                <div class="stat-row"><span>TETHER</span><div class="stat-track"><div class="stat-fill" style="width:72%; background:#F2F4F8;"></div></div><span>72</span></div>
+              </div>
+            </div>
+
+            <!-- Anvil -->
+            <div class="card accent-white">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>ANVIL</h3>
+                <span class="badge">HEAVY · #242830</span>
+              </div>
+              <p style="font-size:0.86rem; color:var(--muted); line-height:1.4;">High-mass anchor defender with heavy wrecking mace. Survives past <strong>180%+ Instability</strong> and punishes sloppy latches.</p>
+              <div class="stat-group">
+                <div class="stat-row"><span>SPEED</span><div class="stat-track"><div class="stat-fill" style="width:48%; background:#A4AEBF;"></div></div><span>48</span></div>
+                <div class="stat-row"><span>MASS/RES</span><div class="stat-track"><div class="stat-fill" style="width:96%; background:#F2F4F8;"></div></div><span>96</span></div>
+                <div class="stat-row"><span>HEAT CAP</span><div class="stat-track"><div class="stat-fill" style="width:90%; background:#00E5FF;"></div></div><span>90</span></div>
+                <div class="stat-row"><span>TETHER</span><div class="stat-track"><div class="stat-fill" style="width:52%; background:#FF5A1F;"></div></div><span>52</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="mono text-muted" style="font-size:0.76rem; margin-bottom:8px; letter-spacing:0.08em;">MODULAR CHASSIS DAMAGE STAGES (INSTANT SPECTATOR READABILITY)</div>
+            <div class="damage-strip">
+              <div class="damage-node d1">
+                <div class="damage-pct text-cyan">0 – 49% · INTACT</div>
+                <div class="damage-desc">Clean matte armor plates; full silhouette integrity.</div>
+              </div>
+              <div class="damage-node d2">
+                <div class="damage-pct text-amber">50 – 99% · SHEARED</div>
+                <div class="damage-desc">Outer pauldrons shear off on impact, exposing dark charcoal struts.</div>
+              </div>
+              <div class="damage-node d3">
+                <div class="damage-pct text-orange">100 – 149% · EXPOSED</div>
+                <div class="damage-desc">Glowing reactor core visible with intermittent electrical sparks.</div>
+              </div>
+              <div class="damage-node d4">
+                <div class="damage-pct text-red">150%+ · CRITICAL</div>
+                <div class="damage-desc">Continuous warning arcs + smoke trails signal imminent ring-out.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 6: Arenas & Thermal Risk-Reward -->
+      <section class="slide" data-slide="6" data-notes="Arenas in Scrap-Velo are active tactical engines rather than flat fighting floors. Orbital Scrapyard teaches circular slingshots and dynamic wall breaks—once someone gets blasted through a guardrail above sixty-five miles per hour, that opening stays gone for the rest of the match. Magnetic Turbine Towers introduces vertical thermal strategy. Riding magnetic rails or boosting through molten forge vents rockets you past ninety miles per hour, pushing your thruster glow from cyan to amber to red. Overheat to one hundred percent and you stall for two full seconds—unless you thread a dive through the central coolant waterfall to vent straight back to zero.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 06 · Environmental Tactics</div>
+            <h2>ARENAS &amp; <span class="text-amber">THERMAL RISK-REWARD</span></h2>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-cobalt">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>ORBITAL SCRAPYARD</h3>
+                <span class="badge cobalt">STARTER ARENA</span>
+              </div>
+              <ul class="clean-list cobalt-dots">
+                <li>Multi-tiered suspended cargo barges &amp; magnetic crane booms circling a central void.</li>
+                <li>Perimeter guardrails shatter into physics debris on impacts above <strong>65 mph (29.1 m/s)</strong>, permanently opening new ring-out angles.</li>
+                <li>Built for rapid 1v1 duels and chaotic 4-player Free-For-All clashes.</li>
+              </ul>
+            </div>
+
+            <div class="card accent-orange">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>MAGNETIC TURBINE TOWERS</h3>
+                <span class="badge orange">VERTICAL ARENA</span>
+              </div>
+              <ul class="clean-list">
+                <li>Three cylindrical rotors wrapped in spiraling <strong>Magnetic Grind Rails</strong> (<strong>90+ mph</strong> boost).</li>
+                <li>Base <strong>Molten Forge Vents</strong> grant emergency high-speed launches at steep thermal cost.</li>
+                <li>Central <strong>Coolant Waterfalls</strong> instantly flush Heat back to <strong>0%</strong>, rewarding risky dives.</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Inline SVG Thermal Heat Gauge -->
+          <div class="card" style="padding:18px 22px; background:var(--bg-panel);">
+            <svg class="diagram" viewBox="0 0 1120 154" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diegetic Thermal Heat Gauge from 0 to 100 percent">
+              <text x="16" y="24" fill="#F2F4F8" font-family="monospace" font-size="13" font-weight="800">DIEGETIC THRUSTER HEAT SPECTRUM (0 – 100%)</text>
+              <text x="1104" y="24" fill="#00E5FF" font-family="monospace" font-size="12" font-weight="700" text-anchor="end">COOLANT WATERFALL: INSTANT RESET TO 0%</text>
+
+              <!-- Track Background -->
+              <rect x="16" y="44" width="1088" height="34" rx="4" fill="#14171D" stroke="#3A414C" stroke-width="2" />
+              <!-- 0-59% Cyan -->
+              <rect x="20" y="48" width="638" height="26" rx="2" fill="#00E5FF" opacity="0.88" />
+              <!-- 60-84% Amber -->
+              <rect x="662" y="48" width="268" height="26" fill="#FFB000" opacity="0.92" />
+              <!-- 85-100% Red -->
+              <rect x="934" y="48" width="166" height="26" rx="2" fill="#FF2A2A" opacity="0.95" />
+
+              <!-- Labels inside bar -->
+              <text x="339" y="66" fill="#14171D" font-family="monospace" font-size="13" font-weight="800" text-anchor="middle">0 – 59% · OPTIMAL THRUST (#00E5FF)</text>
+              <text x="796" y="66" fill="#14171D" font-family="monospace" font-size="13" font-weight="800" text-anchor="middle">60 – 84% · WARNING (#FFB000)</text>
+              <text x="1017" y="66" fill="#F2F4F8" font-family="monospace" font-size="12" font-weight="800" text-anchor="middle">85–100% STALL</text>
+
+              <!-- Callout footnotes -->
+              <text x="20" y="106" fill="#00E5FF" font-family="monospace" font-size="12" font-weight="700">SAFE ZONE:</text>
+              <text x="102" y="106" fill="#A4AEBF" font-family="sans-serif" font-size="12">Full jump-jet maneuverability + Air-Brake Dodge margin (-25% Heat).</text>
+
+              <text x="20" y="132" fill="#FFB000" font-family="monospace" font-size="12" font-weight="700">THERMAL SPIKE:</text>
+              <text x="134" y="132" fill="#A4AEBF" font-family="sans-serif" font-size="12">Forge Vents &amp; Grind Rails push 90+ mph (40.2+ m/s); AI bots seek coolant above 75%.</text>
+
+              <rect x="766" y="96" width="338" height="44" rx="3" fill="rgba(255,42,42,0.14)" stroke="#FF2A2A" />
+              <text x="935" y="114" fill="#FF2A2A" font-family="monospace" font-size="12" font-weight="800" text-anchor="middle">100% HEAT = 2.0s OVERHEAT STALL</text>
+              <text x="935" y="132" fill="#F2F4F8" font-family="sans-serif" font-size="11.5" text-anchor="middle">Thrusters cut out · Vulnerable to one-hit ring-out</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 7: Game Modes Engineered for Viral Clips -->
+      <section class="slide" data-slide="7" data-notes="Instead of bloating scope with a ten-hour campaign, our vertical slice ships three laser-focused modes where every minute produces highlight-reel moments. Gauntlet Time Trials is our sixty-second solo obstacle course that doubles as our booth tutorial and a speedrun leaderboard hook. King of the Reactor delivers three minutes of escalating chaos where impact speed multiplies knockout scores. And Core Dunk is our competitive flagship: two-versus-two aerial sport combat where teams pass, intercept, and smash a live plasma battery into the enemy reactor goal.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 07 · Replayable Modes</div>
+            <h2>THREE MODES ENGINEERED FOR <span class="text-cyan">VIRAL CLIPS &amp; JUDGING</span></h2>
+          </div>
+
+          <div class="grid-3">
+            <!-- King of the Reactor -->
+            <div class="card accent-orange">
+              <svg class="diagram" viewBox="0 0 280 74" style="max-height:74px;" xmlns="http://www.w3.org/2000/svg">
+                <rect width="280" height="74" rx="4" fill="#14171D" />
+                <circle cx="44" cy="37" r="22" fill="none" stroke="#FF5A1F" stroke-width="3" stroke-dasharray="6 4" />
+                <circle cx="44" cy="37" r="10" fill="#FF5A1F" />
+                <text x="82" y="31" fill="#FF5A1F" font-family="monospace" font-size="11" font-weight="800">3-MIN FREE-FOR-ALL</text>
+                <text x="82" y="52" fill="#F2F4F8" font-family="sans-serif" font-size="17" font-weight="800">KING OF THE REACTOR</text>
+              </svg>
+              <p style="font-size:0.9rem; color:#DCE2EC; line-height:1.45;">Battle for control of a shrinking, drifting anti-gravity zone suspended over a live plasma core.</p>
+              <div class="card-dark" style="margin-top:auto;">
+                <div class="mono text-orange" style="font-size:0.74rem; margin-bottom:4px;">VIRAL CLIP HOOK</div>
+                <div style="font-size:0.84rem; color:var(--muted);">Velocity-scaled knockout multipliers turn last-second 90 mph dives into instant 3x comebacks.</div>
+              </div>
+            </div>
+
+            <!-- Core Dunk -->
+            <div class="card accent-cobalt">
+              <svg class="diagram" viewBox="0 0 280 74" style="max-height:74px;" xmlns="http://www.w3.org/2000/svg">
+                <rect width="280" height="74" rx="4" fill="#14171D" />
+                <rect x="24" y="17" width="40" height="40" rx="6" fill="none" stroke="#1B6EF3" stroke-width="3" />
+                <polygon points="36,27 54,37 36,47" fill="#00E5FF" />
+                <text x="82" y="31" fill="#6EA5FF" font-family="monospace" font-size="11" font-weight="800">2v2 COMPETITIVE SPORT</text>
+                <text x="82" y="52" fill="#F2F4F8" font-family="sans-serif" font-size="17" font-weight="800">CORE DUNK</text>
+              </svg>
+              <p style="font-size:0.9rem; color:#DCE2EC; line-height:1.45;"><em>Rocket League</em> meets kinetic mace combat—grapple-swing to slam a heavy plasma battery into the rival goal.</p>
+              <div class="card-dark" style="margin-top:auto;">
+                <div class="mono text-cobalt" style="font-size:0.74rem; margin-bottom:4px;">VIRAL CLIP HOOK</div>
+                <div style="font-size:0.84rem; color:var(--muted);">Mid-air alley-oop passes, goal-line Magnetic Pulse Parries, and ranked seasonal ladders.</div>
+              </div>
+            </div>
+
+            <!-- Gauntlet Time Trials -->
+            <div class="card accent-cyan">
+              <svg class="diagram" viewBox="0 0 280 74" style="max-height:74px;" xmlns="http://www.w3.org/2000/svg">
+                <rect width="280" height="74" rx="4" fill="#14171D" />
+                <polyline points="22,52 38,24 52,40 66,18" fill="none" stroke="#00E5FF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+                <text x="82" y="31" fill="#00E5FF" font-family="monospace" font-size="11" font-weight="800">60-SEC SOLO SPEEDRUN</text>
+                <text x="82" y="52" fill="#F2F4F8" font-family="sans-serif" font-size="17" font-weight="800">GAUNTLET TRIALS</text>
+              </svg>
+              <p style="font-size:0.9rem; color:#DCE2EC; line-height:1.45;">A tight 60-second obstacle course chaining grapple slingshots, rail grinds, coolant dives, and barrier smashes.</p>
+              <div class="card-dark" style="margin-top:auto;">
+                <div class="mono text-cyan" style="font-size:0.74rem; margin-bottom:4px;">JUDGING &amp; RETENTION HOOK</div>
+                <div style="font-size:0.84rem; color:var(--muted);">Teaches the entire game in 30 seconds at booths and powers global ghost leaderboards post-launch.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-dark" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <span class="mono text-orange" style="font-weight:700; font-size:0.84rem;">CLIP-FIRST ARCHITECTURE:</span>
+            <span style="font-size:0.9rem; color:#DCE2EC;">10 repeatable 6–10s capture scenarios pre-scripted for TikTok, YouTube Shorts, X, and Steam capsules with zero cluttered UI.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 8: Technical Architecture, 120Hz Physics & Booth-Safe Netcode -->
+      <section class="slide" data-slide="8" data-notes="Fast physics games live or die on technical discipline. Running our simulation at a fixed one-hundred-twenty-hertz tick guarantees that magnetic rope constraints and eighty-mile-per-hour mace sweeps never tunnel through a target, while dynamic field of view and sixty-mile-per-hour off-screen threat chevrons keep spatial awareness crystal clear. Equally critical for a pitch and festival demo: Phase One ships with bulletproof local multiplayer, Steam Remote Play Together, and three tiers of Smart AI Sparring Bots. Conference Wi-Fi can crash completely and our booth never drops a single frame or match.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 08 · Engineering &amp; Reliability</div>
+            <h2>120HZ PHYSICS &amp; <span class="text-cobalt">BOOTH-SAFE NETCODE</span></h2>
+          </div>
+
+          <div class="grid-2">
+            <div class="card accent-cyan">
+              <h3>Deterministic Feel &amp; 100 MPH Clarity</h3>
+              <ul class="clean-list cyan-dots">
+                <li><strong>Unity 6 (URP) or Godot 4.7:</strong> Locked <strong>60–120 FPS</strong> rendering over a fixed <strong>120Hz physics tick</strong>.</li>
+                <li><strong>Continuous Sweep-Tests:</strong> Prevents rope constraints and 80+ mph kinetic maces from ever tunneling through rivals.</li>
+                <li><strong>Dynamic FOV Camera:</strong> Scales smoothly from <strong>75°</strong> at rest up to <strong>105°</strong> at 100 mph to sell speed without nausea.</li>
+                <li><strong>Edge Threat Chevrons:</strong> Any incoming off-screen diver above <strong>60 mph (26.8 m/s)</strong> triggers a directional screen-edge alert for parry/dodge reactions.</li>
+              </ul>
+            </div>
+
+            <div class="card accent-orange">
+              <h3>Zero-Failure Show-Floor Strategy</h3>
+              <ul class="clean-list">
+                <li><strong>Phase 1 (Booth &amp; Demo Lock):</strong> 100% offline local couch multiplayer + <strong>Steam Remote Play Together</strong>—immune to conference Wi-Fi failures.</li>
+                <li><strong>Smart AI Sparring Bots:</strong> Utility AI across <strong>Rookie, Scrapper, and Ace</strong> tiers that chains grapple slingshots, seeks coolant above 75% Heat, and plays Core Dunk.</li>
+                <li><strong>Phase 2 (Online 2v2 Scale):</strong> Lightweight rigid-body state snapshots with client-side prediction and server reconciliation.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="card" style="padding:14px 18px; background:var(--bg-panel);">
+            <svg class="diagram" viewBox="0 0 1120 88" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Technical architecture pipeline strip">
+              <rect x="10" y="14" width="248" height="60" rx="4" fill="#242830" stroke="#00E5FF" stroke-width="2" />
+              <text x="134" y="39" fill="#00E5FF" font-family="monospace" font-size="12" font-weight="800" text-anchor="middle">120HZ FIXED PHYSICS</text>
+              <text x="134" y="59" fill="#F2F4F8" font-family="sans-serif" font-size="12" text-anchor="middle">Tether Solver + Sweep Raycasts</text>
+
+              <line x1="258" y1="44" x2="294" y2="44" stroke="#A4AEBF" stroke-width="2" />
+              <polygon points="294,39 304,44 294,49" fill="#A4AEBF" />
+
+              <rect x="304" y="14" width="248" height="60" rx="4" fill="#242830" stroke="#1B6EF3" stroke-width="2" />
+              <text x="428" y="39" fill="#6EA5FF" font-family="monospace" font-size="12" font-weight="800" text-anchor="middle">DIEGETIC CAMERA &amp; HUD</text>
+              <text x="428" y="59" fill="#F2F4F8" font-family="sans-serif" font-size="12" text-anchor="middle">75°–105° FOV + 60mph Chevrons</text>
+
+              <line x1="552" y1="44" x2="588" y2="44" stroke="#A4AEBF" stroke-width="2" />
+              <polygon points="588,39 598,44 588,49" fill="#A4AEBF" />
+
+              <rect x="598" y="14" width="240" height="60" rx="4" fill="#242830" stroke="#FFB000" stroke-width="2" />
+              <text x="718" y="39" fill="#FFB000" font-family="monospace" font-size="12" font-weight="800" text-anchor="middle">SMART SPARRING AI</text>
+              <text x="718" y="59" fill="#F2F4F8" font-family="sans-serif" font-size="12" text-anchor="middle">Rookie · Scrapper · Ace Utility</text>
+
+              <line x1="838" y1="44" x2="874" y2="44" stroke="#A4AEBF" stroke-width="2" />
+              <polygon points="874,39 884,44 874,49" fill="#A4AEBF" />
+
+              <rect x="884" y="14" width="226" height="60" rx="4" fill="#242830" stroke="#FF5A1F" stroke-width="2" />
+              <text x="997" y="39" fill="#FF5A1F" font-family="monospace" font-size="12" font-weight="800" text-anchor="middle">PHASE 1 -&gt; PHASE 2 NET</text>
+              <text x="997" y="59" fill="#F2F4F8" font-family="sans-serif" font-size="12" text-anchor="middle">Offline/Remote -&gt; Predicted 2v2</text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 9: $100k Budget Allocation & 6-Month Vertical Slice Milestones -->
+      <section class="slide" data-slide="9" data-notes="Every dollar of our one-hundred-thousand-dollar budget maps directly to playable value. Because game feel makes or breaks a kinetic brawler, forty percent—forty thousand dollars—funds core physics, grapple feel, hit-stop tuning, and layered audio-visual punch. Thanks to our zero-rig robot pipeline, twenty-five thousand covers all three modular chassis and both arenas. Twenty thousand builds our three modes and Smart AI Sparring Bots, and fifteen thousand locks down networking, QA playtesting, and Steam and festival demo polish. Every two months hits a hard playable gate, starting with a fun greybox Gauntlet toy by day sixty.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 09 · Capital Efficiency &amp; Roadmap</div>
+            <h2>$100K BUDGET ALLOCATION &amp; <span class="text-orange">6-MONTH VERTICAL SLICE</span></h2>
+          </div>
+
+          <div class="grid-2">
+            <!-- Custom SVG Chart 1: $100k Budget Breakdown -->
+            <div class="card accent-orange" style="background:var(--bg-panel);">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>$100,000 ALLOCATION</h3>
+                <span class="badge orange">40% TO CORE JUICE</span>
+              </div>
+              <svg class="diagram" viewBox="0 0 540 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="100k Budget Breakdown Bar Chart">
+                <!-- Bar 1: Physics & Feel 40% -->
+                <text x="0" y="20" fill="#F2F4F8" font-family="sans-serif" font-size="13" font-weight="700">Physics, Grapple Feel, Hit-Stop &amp; Audio/VFX</text>
+                <text x="540" y="20" fill="#FF5A1F" font-family="monospace" font-size="14" font-weight="800" text-anchor="end">$40,000 (40%)</text>
+                <rect x="0" y="28" width="540" height="22" rx="3" fill="#14171D" />
+                <rect x="0" y="28" width="432" height="22" rx="3" fill="#FF5A1F" />
+
+                <!-- Bar 2: Art & Arenas 25% -->
+                <text x="0" y="80" fill="#F2F4F8" font-family="sans-serif" font-size="13" font-weight="700">3 Modular Bot Chassis, 2 Arenas &amp; Destructibles</text>
+                <text x="540" y="80" fill="#6EA5FF" font-family="monospace" font-size="14" font-weight="800" text-anchor="end">$25,000 (25%)</text>
+                <rect x="0" y="88" width="540" height="22" rx="3" fill="#14171D" />
+                <rect x="0" y="88" width="270" height="22" rx="3" fill="#1B6EF3" />
+
+                <!-- Bar 3: AI & Modes 20% -->
+                <text x="0" y="140" fill="#F2F4F8" font-family="sans-serif" font-size="13" font-weight="700">Smart AI Sparring Bots &amp; 3 Game Modes</text>
+                <text x="540" y="140" fill="#00E5FF" font-family="monospace" font-size="14" font-weight="800" text-anchor="end">$20,000 (20%)</text>
+                <rect x="0" y="148" width="540" height="22" rx="3" fill="#14171D" />
+                <rect x="0" y="148" width="216" height="22" rx="3" fill="#00E5FF" />
+
+                <!-- Bar 4: Netcode, QA & Demo 15% -->
+                <text x="0" y="200" fill="#F2F4F8" font-family="sans-serif" font-size="13" font-weight="700">Netcode, QA Playtesting &amp; Festival/Steam Demo</text>
+                <text x="540" y="200" fill="#FFB000" font-family="monospace" font-size="14" font-weight="800" text-anchor="end">$15,000 (15%)</text>
+                <rect x="0" y="208" width="540" height="22" rx="3" fill="#14171D" />
+                <rect x="0" y="208" width="162" height="22" rx="3" fill="#FFB000" />
+              </svg>
+            </div>
+
+            <!-- Custom SVG Chart 2: 6-Month Milestone Timeline -->
+            <div class="card accent-cyan" style="background:var(--bg-panel);">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <h3>6-MONTH MILESTONE GATES</h3>
+                <span class="badge cyan">3 PLAYABLE GATES</span>
+              </div>
+              <svg class="diagram" viewBox="0 0 540 245" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="6-Month Vertical Slice Milestone Timeline">
+                <!-- Spine -->
+                <line x1="26" y1="26" x2="26" y2="220" stroke="#3A414C" stroke-width="4" />
+
+                <!-- Gate 1 -->
+                <circle cx="26" cy="36" r="10" fill="#00E5FF" />
+                <rect x="52" y="10" width="484" height="66" rx="4" fill="#242830" stroke="#00E5FF" />
+                <text x="66" y="30" fill="#00E5FF" font-family="monospace" font-size="12" font-weight="800">MONTHS 1–2 · CORE TOY</text>
+                <text x="66" y="49" fill="#F2F4F8" font-family="sans-serif" font-size="12.5">120Hz greybox grapple swinging, momentum-damage math,</text>
+                <text x="66" y="66" fill="#A4AEBF" font-family="sans-serif" font-size="12">60ms hit-stop &amp; playable 60-second Gauntlet Time Trial.</text>
+
+                <!-- Gate 2 -->
+                <circle cx="26" cy="122" r="10" fill="#1B6EF3" />
+                <rect x="52" y="92" width="484" height="66" rx="4" fill="#242830" stroke="#1B6EF3" />
+                <text x="66" y="112" fill="#6EA5FF" font-family="monospace" font-size="12" font-weight="800">MONTHS 3–4 · COMBAT &amp; ART</text>
+                <text x="66" y="131" fill="#F2F4F8" font-family="sans-serif" font-size="12.5">All 3 Blender/Tripo chassis, 50/100/150%+ armor shearing,</text>
+                <text x="66" y="148" fill="#A4AEBF" font-family="sans-serif" font-size="12">thermal/coolant hazards &amp; King of the Reactor + Smart AI.</text>
+
+                <!-- Gate 3 -->
+                <circle cx="26" cy="208" r="10" fill="#FF5A1F" />
+                <rect x="52" y="174" width="484" height="66" rx="4" fill="#242830" stroke="#FF5A1F" />
+                <text x="66" y="194" fill="#FF5A1F" font-family="monospace" font-size="12" font-weight="800">MONTHS 5–6 · PITCH-READY DEMO</text>
+                <text x="66" y="213" fill="#F2F4F8" font-family="sans-serif" font-size="12.5">Core Dunk 2v2, full ElevenLabs metallic audio &amp; announcer,</text>
+                <text x="66" y="230" fill="#A4AEBF" font-family="sans-serif" font-size="12">Remote Play + early online lobby tests &amp; locked booth build.</text>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SLIDE 10: Team Work Split, Retention Hook & Call to Action -->
+      <section class="slide" data-slide="10" data-notes="We have structured production into three parallel, non-overlapping lanes so physics engineering, AI and game modes, and our zero-rig art and audio pipeline ship side by side without bottlenecks. Long-term retention does not rely on endless content treadmills: ranked Core Dunk seasons, global Gauntlet ghost runs, and earnable cosmetic visors and cable trails keep competitive communities coming back with zero pay-to-win mechanics. Thank you for your time—we have two controllers live right here, and in the next thirty seconds I would love to hand you Strider and let you feel an eighty-mile-per-hour slingshot hit yourself.">
+        <div class="slide-inner">
+          <div>
+            <div class="kicker">Slide 10 · Execution &amp; Next Step</div>
+            <h2>BUILT TO SHIP LEAN, <span class="text-orange">SCALE SOCIALLY &amp; PLAY RIGHT NOW</span></h2>
+          </div>
+
+          <div class="grid-3">
+            <div class="card accent-cobalt">
+              <div class="mono text-cobalt" style="font-size:0.75rem; font-weight:700;">SECTION 1 · ENGINEERING</div>
+              <h3>Physics, Combat &amp; Controls</h3>
+              <p style="font-size:0.86rem; color:var(--muted); line-height:1.45;">120Hz tether solver, momentum-to-Instability scaling, 60ms/80ms hit-stop, dynamic FOV camera, counterplay, and thermal archetypes.</p>
+            </div>
+            <div class="card accent-cyan">
+              <div class="mono text-cyan" style="font-size:0.75rem; font-weight:700;">SECTION 2 · SYSTEMS</div>
+              <h3>Modes, Smart AI &amp; Netcode</h3>
+              <p style="font-size:0.86rem; color:var(--muted); line-height:1.45;">King of the Reactor, Core Dunk 2v2, Gauntlet Time Trials, Rookie/Scrapper/Ace utility bots, and Remote Play / predicted online lobbies.</p>
+            </div>
+            <div class="card accent-orange">
+              <div class="mono text-orange" style="font-size:0.75rem; font-weight:700;">SECTION 3 · ART, JUICE &amp; PITCH</div>
+              <h3>3D Pipeline, Arenas &amp; Booth</h3>
+              <p style="font-size:0.86rem; color:var(--muted); line-height:1.45;">Zero-rig Tripo/Meshy/Blender bots, modular damage, Orbital Scrapyard &amp; Turbine Towers, ElevenLabs SFX, diegetic HUD, and demo ops.</p>
+            </div>
+          </div>
+
+          <div class="card-dark" style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:16px;">
+            <div>
+              <div class="mono text-orange" style="font-size:0.76rem; font-weight:700; margin-bottom:4px;">RETENTION PILLAR 01</div>
+              <div style="font-size:0.9rem; font-weight:700;">Ranked Core Dunk Seasons</div>
+              <div style="font-size:0.82rem; color:var(--muted);">Competitive 2v2 ladders built for streamable clutches.</div>
+            </div>
+            <div>
+              <div class="mono text-cyan" style="font-size:0.76rem; font-weight:700; margin-bottom:4px;">RETENTION PILLAR 02</div>
+              <div style="font-size:0.9rem; font-weight:700;">Gauntlet Ghost Leaderboards</div>
+              <div style="font-size:0.82rem; color:var(--muted);">Asynchronous speedrun chasing against friends &amp; devs.</div>
+            </div>
+            <div>
+              <div class="mono text-cobalt" style="font-size:0.76rem; font-weight:700; margin-bottom:4px;">RETENTION PILLAR 03</div>
+              <div style="font-size:0.9rem; font-weight:700;">Zero Pay-To-Win Cosmetics</div>
+              <div style="font-size:0.82rem; color:var(--muted);">Earned chassis plates, visor expressions &amp; cable trails.</div>
+            </div>
+          </div>
+
+          <div class="cta-bar">
+            <div>
+              <div class="cta-ask">FUND THE $100K VERTICAL SLICE — PLAY IN 30 SECONDS</div>
+              <div style="font-size:0.92rem; color:#DCE2EC; margin-top:4px;">Controllers are live offline right now. Grab Strider, chain one grapple slingshot, and smash an 80 mph barrier.</div>
+            </div>
+            <div class="cta-pill">30s LIVE DEMO READY</div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Toggleable Speaker Notes Drawer -->
+    <aside class="notes-drawer" id="notesDrawer" aria-live="polite">
+      <div class="notes-header">
+        <span class="notes-label" id="notesTitle">Speaker Notes · Slide 01</span>
+        <button type="button" class="pill-btn" id="closeNotesBtn">Close [N]</button>
+      </div>
+      <p class="notes-text" id="notesBody"></p>
+    </aside>
+
+    <!-- Bottom Controls & Progress Bar -->
+    <footer class="bottom-bar">
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+
+      <div class="nav-controls">
+        <button type="button" class="pill-btn" id="prevBtn" aria-label="Previous Slide">&larr; Prev</button>
+        <button type="button" class="pill-btn" id="nextBtn" aria-label="Next Slide">Next &rarr;</button>
+      </div>
+
+      <div class="dots" id="slideDots" role="tablist" aria-label="Slide Navigation"></div>
+
+      <div class="hint-text">KEYS: &larr; / &rarr; / SPACE · [N] SPEAKER NOTES · [F] FULLSCREEN · 1–0 JUMP</div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const slides = Array.from(document.querySelectorAll('.slide'));
+      const total = slides.length;
+      const counterEl = document.getElementById('slideCounter');
+      const progressFill = document.getElementById('progressFill');
+      const dotsContainer = document.getElementById('slideDots');
+      const notesDrawer = document.getElementById('notesDrawer');
+      const notesTitle = document.getElementById('notesTitle');
+      const notesBody = document.getElementById('notesBody');
+      const notesToggleBtn = document.getElementById('notesToggleBtn');
+      const closeNotesBtn = document.getElementById('closeNotesBtn');
+      const fullscreenBtn = document.getElementById('fullscreenBtn');
+      const prevBtn = document.getElementById('prevBtn');
+      const nextBtn = document.getElementById('nextBtn');
+
+      let currentIndex = 0;
+      let notesOpen = false;
+
+      // Build clickable slide dots
+      const dots = slides.map(function (_, idx) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dot';
+        btn.setAttribute('aria-label', 'Go to slide ' + (idx + 1));
+        btn.setAttribute('title', 'Slide ' + String(idx + 1).padStart(2, '0'));
+        btn.addEventListener('click', function () {
+          goToSlide(idx);
+        });
+        dotsContainer.appendChild(btn);
+        return btn;
+      });
+
+      function formatNum(n) {
+        return String(n).padStart(2, '0');
+      }
+
+      function goToSlide(index) {
+        if (index < 0) {
+          index = 0;
+        } else if (index >= total) {
+          index = total - 1;
+        }
+        currentIndex = index;
+
+        slides.forEach(function (slide, idx) {
+          if (idx === currentIndex) {
+            slide.classList.add('active');
+          } else {
+            slide.classList.remove('active');
+          }
+        });
+
+        dots.forEach(function (dot, idx) {
+          if (idx === currentIndex) {
+            dot.classList.add('active');
+          } else {
+            dot.classList.remove('active');
+          }
+        });
+
+        const slideNum = currentIndex + 1;
+        counterEl.textContent = formatNum(slideNum) + ' / ' + formatNum(total);
+        progressFill.style.width = ((slideNum / total) * 100) + '%';
+
+        const activeSlide = slides[currentIndex];
+        notesTitle.textContent = 'Speaker Notes · Slide ' + formatNum(slideNum);
+        notesBody.textContent = activeSlide.getAttribute('data-notes') || '';
+
+        prevBtn.disabled = currentIndex === 0;
+        nextBtn.disabled = currentIndex === total - 1;
+      }
+
+      function toggleNotes() {
+        notesOpen = !notesOpen;
+        if (notesOpen) {
+          notesDrawer.classList.add('open');
+          notesToggleBtn.classList.add('active');
+        } else {
+          notesDrawer.classList.remove('open');
+          notesToggleBtn.classList.remove('active');
+        }
+      }
+
+      function toggleFullscreen() {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(function () {});
+        } else {
+          document.exitFullscreen().catch(function () {});
+        }
+      }
+
+      prevBtn.addEventListener('click', function () {
+        goToSlide(currentIndex - 1);
+      });
+
+      nextBtn.addEventListener('click', function () {
+        goToSlide(currentIndex + 1);
+      });
+
+      notesToggleBtn.addEventListener('click', toggleNotes);
+      closeNotesBtn.addEventListener('click', toggleNotes);
+      fullscreenBtn.addEventListener('click', toggleFullscreen);
+
+      document.addEventListener('keydown', function (event) {
+        if (event.metaKey || event.ctrlKey || event.altKey) {
+          return;
+        }
+        const key = event.key;
+        if (key === 'ArrowRight' || key === ' ' || key === 'PageDown') {
+          event.preventDefault();
+          goToSlide(currentIndex + 1);
+        } else if (key === 'ArrowLeft' || key === 'PageUp') {
+          event.preventDefault();
+          goToSlide(currentIndex - 1);
+        } else if (key === 'Home') {
+          event.preventDefault();
+          goToSlide(0);
+        } else if (key === 'End') {
+          event.preventDefault();
+          goToSlide(total - 1);
+        } else if (key === 'n' || key === 'N') {
+          event.preventDefault();
+          toggleNotes();
+        } else if (key === 'f' || key === 'F') {
+          event.preventDefault();
+          toggleFullscreen();
+        } else if (key >= '1' && key <= '9') {
+          goToSlide(parseInt(key, 10) - 1);
+        } else if (key === '0') {
+          goToSlide(9);
+        }
+      });
+
+      goToSlide(0);
+    })();
+  </script>
+</body>
+</html>

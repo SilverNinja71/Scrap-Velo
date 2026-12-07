@@ -10,27 +10,33 @@ import {
   DoubleSide,
   Group,
   InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Object3D,
   Points,
+  Quaternion,
   ShaderMaterial,
   SphereGeometry,
   TorusGeometry,
   TubeGeometry,
   Vector3,
   type Material,
+  type Texture,
 } from 'three';
 import type { Shape } from '../sim/collision';
 import type { World } from '../sim/world';
+import { getArenaTextures, type ArenaTextureSet } from './arenaTextures';
 import { chamferBox, GLOW, metal } from './materials';
 import { PALETTE } from './palette';
 
 /**
- * Arena renderer: one chamfered metal mesh per collider, plus hazards, rails, anchors and the
- * structure that holds the floating pieces up (instanced under-trusses and magnetic pylons). Section 3
- * can replace the meshes with authored art; the collider data stays the source of truth for gameplay,
- * and nothing here touches the simulation.
+ * Arena renderer for every arena (Section 3.2 layouts): one chamfered metal mesh per collider with
+ * the Section 3 procedural textures (plated steel and bump, hazard stripes on breakable barriers, the
+ * forge grate), plus animated hazards, smooth grind rails, instanced anchor beacons and the structure
+ * that holds the floating pieces up (instanced under-trusses and magnetic pylons). The collider data
+ * stays the source of truth for gameplay, and nothing here touches the simulation. `dispose` frees
+ * it all when the arena is switched.
  */
 interface Finish {
   color: number;
@@ -38,21 +44,24 @@ interface Finish {
   roughness: number;
   emissive?: number;
   emissiveIntensity?: number;
+  /** Which Section 3 texture to use; the colour tints it (hazard and forge textures carry their own colour). */
+  map?: 'steel' | 'hazard' | 'forge';
 }
 
 const FINISH: Record<string, Finish> = {
-  barge: { color: 0x4b5563, metalness: 0.88, roughness: 0.38 },
-  floor: { color: 0x4b5563, metalness: 0.88, roughness: 0.38 },
-  guardrail: { color: PALETTE.barrier, metalness: 0.85, roughness: 0.32, emissive: PALETTE.barrier, emissiveIntensity: 0.08 },
-  barrier: { color: PALETTE.barrier, metalness: 0.85, roughness: 0.32, emissive: PALETTE.barrier, emissiveIntensity: 0.08 },
+  barge: { color: 0x5c6472, metalness: 0.88, roughness: 0.38, map: 'steel' },
+  floor: { color: 0x5c6472, metalness: 0.88, roughness: 0.38, map: 'steel' },
+  guardrail: { color: PALETTE.barrier, metalness: 0.85, roughness: 0.32, emissive: PALETTE.safetyOrange, emissiveIntensity: 0.12, map: 'hazard' },
+  barrier: { color: PALETTE.barrier, metalness: 0.85, roughness: 0.32, emissive: PALETTE.safetyOrange, emissiveIntensity: 0.12, map: 'hazard' },
   reactor: { color: 0x1b222d, metalness: 0.95, roughness: 0.2 },
-  platform: { color: 0x64748b, metalness: 0.9, roughness: 0.3 },
-  wall: { color: 0x64748b, metalness: 0.9, roughness: 0.3 },
-  crane: { color: 0x8794a8, metalness: 0.9, roughness: 0.34 },
-  boom: { color: 0x8794a8, metalness: 0.9, roughness: 0.34 },
+  rotor: { color: 0x2a313c, metalness: 0.95, roughness: 0.22 },
+  platform: { color: 0x747d8c, metalness: 0.9, roughness: 0.3, map: 'steel' },
+  wall: { color: 0x747d8c, metalness: 0.9, roughness: 0.3, map: 'steel' },
+  crane: { color: 0x8794a8, metalness: 0.9, roughness: 0.34, map: 'steel' },
+  boom: { color: 0x8794a8, metalness: 0.9, roughness: 0.34, map: 'steel' },
   scrap: { color: 0x6e5f52, metalness: 0.85, roughness: 0.4 },
   container: { color: PALETTE.cobalt, metalness: 0.85, roughness: 0.34 },
-  'forge-grate': { color: 0x221c18, metalness: 0.9, roughness: 0.4, emissive: PALETTE.forge, emissiveIntensity: 0.45 },
+  'forge-grate': { color: 0x221c18, metalness: 0.9, roughness: 0.4, emissive: PALETTE.forge, emissiveIntensity: 0.6, map: 'forge' },
   'coolant-spout': { color: 0x5d7f8c, metalness: 0.9, roughness: 0.28 },
 };
 const DEFAULT_FINISH: Finish = { color: 0x5b6472, metalness: 0.88, roughness: 0.35 };
@@ -61,30 +70,43 @@ const DEFAULT_FINISH: Finish = { color: 0x5b6472, metalness: 0.88, roughness: 0.
 const RAIL_SEGMENTS_PER_POINT = 12;
 const RAIL_RADIAL = 12;
 const MIST_COUNT = 90;
+const UNIT_Q = new Quaternion();
 
 export class ArenaView {
   readonly group = new Group();
   private colliderMeshes: Mesh[] = [];
-  private anchorMeshes: Mesh[] = [];
+  private anchorInstanced: InstancedMesh | null = null;
+  private anchorPositions: Vector3[] = [];
   private hazardUniforms: { uTime: { value: number } }[] = [];
   private wire: Group | null = null;
   private time = 0;
+  // Scratch so update() allocates nothing per frame.
+  private tmpMat = new Matrix4();
+  private tmpScale = new Vector3(1, 1, 1);
 
   constructor(private readonly world: World) {
+    // Shared, cached canvas textures (null in headless tests); never disposed with the arena.
+    const textures = getArenaTextures();
     const mats = new Map<string, Material>();
     const matFor = (tag: string) => {
       const f = FINISH[tag] ?? DEFAULT_FINISH;
       const key = FINISH[tag] ? tag : 'default';
       if (!mats.has(key)) {
-        mats.set(
-          key,
-          metal(f.color, {
-            metalness: f.metalness,
-            roughness: f.roughness,
-            emissive: f.emissive ?? 0x000000,
-            emissiveIntensity: f.emissiveIntensity ?? 1,
-          }),
-        );
+        const tex = textureFor(textures, f.map);
+        // A coloured texture (stripes, grate) carries its own paint, so the tint goes white.
+        const ownColour = tex !== null && f.map !== 'steel';
+        const m = metal(ownColour ? 0xffffff : f.color, {
+          metalness: f.metalness,
+          roughness: f.roughness,
+          emissive: f.emissive ?? 0x000000,
+          emissiveIntensity: f.emissiveIntensity ?? 1,
+        });
+        m.map = tex;
+        if (f.map === 'steel' && textures) {
+          m.bumpMap = textures.steelBump;
+          m.bumpScale = 0.08;
+        }
+        mats.set(key, m);
       }
       return mats.get(key)!;
     };
@@ -92,18 +114,19 @@ export class ArenaView {
     for (const c of world.arena.colliders) {
       const mesh = new Mesh(shapeGeometry(c.shape, true), matFor(c.tag));
       placeShape(mesh, c.shape);
-      mesh.castShadow = c.tag !== 'reactor';
+      mesh.castShadow = c.tag !== 'reactor' && c.tag !== 'rotor';
       mesh.receiveShadow = true;
       this.group.add(mesh);
       this.colliderMeshes.push(mesh);
     }
 
-    // Reactor core bands: one of the few things allowed to bloom.
+    // Reactor and turbine-rotor core bands: among the few things allowed to bloom.
     const ringMat = new MeshBasicMaterial({ color: new Color(PALETTE.heatCool).multiplyScalar(GLOW * 0.75) });
     for (const c of world.arena.colliders) {
-      if (c.tag !== 'reactor' || c.shape.kind !== 'cylinder') continue;
+      if ((c.tag !== 'reactor' && c.tag !== 'rotor') || c.shape.kind !== 'cylinder') continue;
       const geo = new CylinderGeometry(c.shape.radius + 0.05, c.shape.radius + 0.05, 0.3, 64, 1, true);
-      for (let y = -15; y <= 25; y += 8) {
+      const yMax = c.shape.center.y + c.shape.halfHeight - 4;
+      for (let y = c.shape.center.y - c.shape.halfHeight + 4; y <= yMax; y += 8) {
         const ring = new Mesh(geo, ringMat);
         ring.position.set(c.shape.center.x, y, c.shape.center.z);
         this.group.add(ring);
@@ -141,13 +164,19 @@ export class ArenaView {
       this.group.add(tube);
     }
 
-    const anchorGeo = new SphereGeometry(0.45, 16, 12);
-    const anchorMat = new MeshBasicMaterial({ color: 0x9fe8ff });
-    for (const a of world.arena.anchors) {
-      const m = new Mesh(anchorGeo, anchorMat);
-      m.position.copy(a);
-      this.group.add(m);
-      this.anchorMeshes.push(m);
+    // Grapple anchor beacons: one instanced draw, pulsing (bright, but under the bloom threshold).
+    const anchors = world.arena.anchors;
+    if (anchors.length > 0) {
+      const inst = new InstancedMesh(new SphereGeometry(0.45, 16, 12), new MeshBasicMaterial({ color: 0x9fe8ff }), anchors.length);
+      for (let i = 0; i < anchors.length; i++) {
+        this.anchorPositions.push(anchors[i].clone());
+        inst.setMatrixAt(i, this.tmpMat.compose(anchors[i], UNIT_Q, this.tmpScale));
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      inst.name = 'anchors';
+      this.group.add(inst);
+      this.anchorInstanced = inst;
     }
   }
 
@@ -230,8 +259,13 @@ export class ArenaView {
     for (const c of this.world.arena.colliders) {
       this.colliderMeshes[c.id].visible = !this.world.broken[c.id];
     }
-    const pulse = 1 + 0.25 * Math.sin(this.time * 4);
-    for (const m of this.anchorMeshes) m.scale.setScalar(pulse);
+    if (this.anchorInstanced) {
+      this.tmpScale.setScalar(1 + 0.25 * Math.sin(this.time * 4));
+      for (let i = 0; i < this.anchorPositions.length; i++) {
+        this.anchorInstanced.setMatrixAt(i, this.tmpMat.compose(this.anchorPositions[i], UNIT_Q, this.tmpScale));
+      }
+      this.anchorInstanced.instanceMatrix.needsUpdate = true;
+    }
     for (const u of this.hazardUniforms) u.uTime.value = this.time;
   }
 
@@ -254,6 +288,25 @@ export class ArenaView {
     }
     if (this.wire) this.wire.visible = on;
   }
+
+  /** Removes the arena group and frees its geometries and materials (the shared textures stay cached). */
+  dispose(parent: Object3D): void {
+    parent.remove(this.group);
+    const geometries = new Set<BufferGeometry>();
+    const materials = new Set<Material>();
+    this.group.traverse((o) => {
+      if (!(o instanceof Mesh) && !(o instanceof Points)) return;
+      geometries.add(o.geometry);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) materials.add(m);
+    });
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
+  }
+}
+
+function textureFor(t: ArenaTextureSet | null, kind: Finish['map']): Texture | null {
+  if (!t || !kind) return null;
+  return kind === 'steel' ? t.steelAlbedo : kind === 'hazard' ? t.hazardAlbedo : t.forgeGrateAlbedo;
 }
 
 /** Collider and hazard silhouettes. Chamfered boxes match the collider within the bevel (≤ 0.25 m). */

@@ -1,4 +1,4 @@
-import { Color, MeshStandardMaterial, Vector3, type BufferGeometry, type ColorRepresentation } from 'three';
+import { BufferAttribute, Color, MeshStandardMaterial, Vector3, type BufferGeometry, type ColorRepresentation } from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 
 /**
@@ -29,50 +29,69 @@ export interface MetalOptions {
 }
 
 /**
- * Soft knee on lit armour, applied before fog and tone mapping. Bloom keys on luminance above 1.0, and
- * a glossy hull catching the sun easily reflects 3–40× that, which haloed every white plate and deck.
+ * Soft knee on lit armour (and its rim), applied before fog and tone mapping. Bloom keys on luminance
+ * above 1.0, and a glossy hull catching the sun easily reflects 3–40× that, which haloed every white
+ * plate and deck.
  * Above KNEE the luminance eases toward CAP (just under the threshold), so a glint still tops out at
  * about 225/255 on screen, but only emissive GLOW colours (visors, thruster cores, sparks) bloom.
  */
 const KNEE = 0.7;
 const CAP = 0.97;
-const KNEE_GLSL = /* glsl */ `
-  float litL = dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) );
-  if ( litL > ${KNEE.toFixed(2)} ) {
-    float litC = ${KNEE.toFixed(2)} + ${(CAP - KNEE).toFixed(2)} * ( 1.0 - exp( -( litL - ${KNEE.toFixed(2)} ) / ${(CAP - KNEE).toFixed(2)} ) );
-    outgoingLight *= litC / litL;
+const f2 = (x: number) => x.toFixed(2);
+/**
+ * Replaces the final colour write. The knee acts on lit light plus the rim only (`litRad`); the
+ * material's own emissive (a charging mace, a forge grate) is added back afterwards, so it can still
+ * glow when a material asks for it.
+ */
+const kneeGlsl = (rim: boolean) => /* glsl */ `
+  vec3 litRad = outgoingLight - totalEmissiveRadiance${rim ? ' + rimRad' : ''};
+  float litL = dot( litRad, vec3( 0.2126, 0.7152, 0.0722 ) );
+  if ( litL > ${f2(KNEE)} ) {
+    float litC = ${f2(KNEE)} + ${f2(CAP - KNEE)} * ( 1.0 - exp( -( litL - ${f2(KNEE)} ) / ${f2(CAP - KNEE)} ) );
+    litRad *= litC / litL;
   }
+  outgoingLight = litRad + totalEmissiveRadiance;
   #include <opaque_fragment>`;
 
 /**
- * Metallic armour (spec: metalness 0.85–0.95, roughness 0.18–0.40) with an optional Fresnel rim
- * added to the emissive term: rim · (1 − n·v)^3, and the soft knee above. Two shader programs in all
- * (rim on/off), shared by every material made here.
+ * Gives an existing lit material the shared armour finish: the soft knee above and, with `rim`, an
+ * anime Fresnel rim rim · (1 − n·v)^3 (spec: cyan #38BDF8 or amber #FF7A1A). Sets metalness and
+ * roughness only when given. Works on MeshStandardMaterial and MeshPhysicalMaterial (GLB imports).
+ * Two shader programs per material type in all (rim on/off), however many materials use it.
  */
-export function metal(color: ColorRepresentation, o: MetalOptions = {}): MeshStandardMaterial {
-  const mat = new MeshStandardMaterial({
-    color,
-    metalness: o.metalness ?? 0.9,
-    roughness: o.roughness ?? 0.3,
-    emissive: o.emissive ?? 0x000000,
-    emissiveIntensity: o.emissiveIntensity ?? 1,
-  });
+export function applyMetalFinish<M extends MeshStandardMaterial>(mat: M, o: MetalOptions = {}): M {
+  if (o.metalness !== undefined) mat.metalness = o.metalness;
+  if (o.roughness !== undefined) mat.roughness = o.roughness;
   const rimColor = o.rim === undefined ? null : { value: new Color(o.rim).multiplyScalar(o.rimStrength ?? 0.55) };
   mat.onBeforeCompile = (shader) => {
-    let fs = shader.fragmentShader.replace('#include <opaque_fragment>', KNEE_GLSL);
+    let fs = shader.fragmentShader.replace('#include <opaque_fragment>', kneeGlsl(rimColor !== null));
     if (rimColor) {
       shader.uniforms.rimColor = rimColor;
       fs = fs.replace('#include <common>', '#include <common>\nuniform vec3 rimColor;').replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         float rimF = 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) );
-        totalEmissiveRadiance += rimColor * ( rimF * rimF * rimF );`,
+        vec3 rimRad = rimColor * ( rimF * rimF * rimF );`,
       );
     }
     shader.fragmentShader = fs;
   };
   mat.customProgramCacheKey = () => (rimColor ? 'scrapvelo-metal-rim' : 'scrapvelo-metal');
+  mat.needsUpdate = true;
   return mat;
+}
+
+/**
+ * Metallic armour (spec: metalness 0.85–0.95, roughness 0.18–0.40) with the shared finish
+ * (applyMetalFinish): soft knee and optional Fresnel rim.
+ */
+export function metal(color: ColorRepresentation, o: MetalOptions = {}): MeshStandardMaterial {
+  const mat = new MeshStandardMaterial({
+    color,
+    emissive: o.emissive ?? 0x000000,
+    emissiveIntensity: o.emissiveIntensity ?? 1,
+  });
+  return applyMetalFinish(mat, { ...o, metalness: o.metalness ?? 0.9, roughness: o.roughness ?? 0.3 });
 }
 
 /** Sets `c` to an HDR glow colour (above the bloom threshold). */
@@ -102,5 +121,23 @@ export function chamferBox(w: number, h: number, d: number, bevel: number): Buff
       }
     }
   }
-  return new ConvexGeometry(pts);
+  const geo = new ConvexGeometry(pts);
+  // Box-style UVs (0..1 across each face, as BoxGeometry has) so plate and stripe textures map the same
+  // way: project each vertex along the dominant axis of its flat normal.
+  const pos = geo.getAttribute('position');
+  const nrm = geo.getAttribute('normal');
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = (pos.getX(i) + a) / (2 * a);
+    const y = (pos.getY(i) + b) / (2 * b);
+    const z = (pos.getZ(i) + c) / (2 * c);
+    const ax = Math.abs(nrm.getX(i));
+    const ay = Math.abs(nrm.getY(i));
+    const az = Math.abs(nrm.getZ(i));
+    const [u, v] = ax >= ay && ax >= az ? [nrm.getX(i) > 0 ? 1 - z : z, y] : ay >= az ? [x, nrm.getY(i) > 0 ? 1 - z : z] : [nrm.getZ(i) > 0 ? x : 1 - x, y];
+    uv[i * 2] = u;
+    uv[i * 2 + 1] = v;
+  }
+  geo.setAttribute('uv', new BufferAttribute(uv, 2));
+  return geo;
 }

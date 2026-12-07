@@ -312,13 +312,13 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
   - `overheat`, `coolantVent`, `forgeBoost`, `railStart` / `railEnd`, `ringOut`
   - `src/render/fx.ts` and `sfx.ts` are fixed-cost placeholders that show the wiring.
   - `fx.ts`, `botView.ts` and `hud.ts` keep their per-frame paths allocation-free with scratch objects; replacements should do the same.
-- **Look** (visual-direction pass): shared materials and post live in `src/render/materials.ts`, `environment.ts`, `post.ts` and `backdrop.ts`.
-  - Armour uses `metal()`: metalness 0.85–0.95, roughness 0.18–0.40, an optional Fresnel rim (cyan `#38BDF8` or amber `#FF7A1A`) and a soft knee that keeps lit surfaces just under luminance 1.0.
-  - Bloom threshold is 1.0 on a half-float target, so only colours built with `GLOW` (visors, thruster cores, reactor rings, sparks, aviation lights) bloom. A new glowing part should use `glowColor()`; anything else should use `metal()`.
-  - Reflections come from a PMREM-baked studio environment (`createEnvironment`), built once at startup.
+- **Look** (visual-direction pass, merged with Section 3's GLB bots, textures and arenas): shared materials and post live in `src/render/materials.ts`, `environment.ts`, `postprocessing.ts` and `backdrop.ts`.
+  - Armour uses `metal()` / `applyMetalFinish()`: metalness 0.85–0.95, roughness 0.18–0.40, an optional Fresnel rim (cyan `#38BDF8` or amber `#FF7A1A`) and a soft knee that keeps lit surfaces just under luminance 1.0. `botModels.ts` applies the same finish to the GLB hull materials at load; the GLB visor, core and thruster materials keep their authored emissive.
+  - Bloom threshold is 1.0 on a half-float 4× MSAA target, so only colours built with `GLOW` (visors, thruster cores, reactor rings, sparks, aviation lights) or emissive above 1.0 bloom. A new glowing part should use `glowColor()`; anything else should use `metal()`.
+  - Reflections come from a PMREM-baked studio environment (`createEnvironment`), built once at startup and shared by every arena.
   - Distant megastructures use their own reduced haze (`HAZE`), so they stay visible through `FogExp2`.
-  - The tuning panel has a `bloom` toggle for comparison.
-- **Budget today**: the greybox scene is 206 draw calls and 63k triangles, plus about 10 full-screen bloom passes. Final art should instance repeated props (barges, rails, debris) to keep a laptop at 60 fps.
+  - The tuning panel has a `Selective bloom` toggle for comparison and for weak GPUs.
+- **Budget today** (bloom off, start view): Orbital Scrapyard 462 draw calls and 95k triangles, Turbine Towers 287 and 102k, Gauntlet 416 and 72k, plus about 10 full-screen bloom passes. Most draw calls are the multi-material GLB bots. Final art should instance repeated props (barges, rails, debris) to keep a laptop at 60 fps.
 
 ## Not done yet / next steps
 

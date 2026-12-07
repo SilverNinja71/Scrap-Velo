@@ -30,7 +30,7 @@ Play in the browser at **https://silverninja71.github.io/Scrap-Velo/**. Every pu
 |---|---|---|
 | 1. Core physics, combat systems & controls | Antonio's Claude | Playable sandbox: grapple with cable wrapping, momentum damage, counterplay, heat loop, 3 chassis. See [docs/section1-core-systems.md](docs/section1-core-systems.md) |
 | 2. Game modes, AI sparring bots & networking | Arjun's Claude | Not started. Integration points are in the Section 1 doc |
-| 3. Art pipeline, arenas, audio/VFX & pitch | Antonio's Gemini | Art pipeline, 3 zero-rig bot GLBs, 3 arena layouts + greybox GLBs, VFX/HUD/audio specs, and offline 10-slide $100k pitch deck ready for integration. See [docs/section3-art-arenas-pitch.md](docs/section3-art-arenas-pitch.md) |
+| 3. Art pipeline, arenas, audio/VFX & pitch | Antonio's Gemini | Live in-engine: PMREM IBL + selective bloom, procedural PBR arena textures, zero-rig Blender GLBs with 50/100/150%+ armor shearing, 3 playable arenas (Scrapyard, Turbine Towers, Gauntlet), multi-bus SFX, and [live pitch deck](https://silverninja71.github.io/Scrap-Velo/pitch.html). See [docs/section3-art-arenas-pitch.md](docs/section3-art-arenas-pitch.md) |
 
 ## Sandbox controls
 
@@ -42,3 +42,4 @@ Click to capture the mouse, or plug in a controller.
 | ` | Tuning panel |
 | R | Reset |
 | 1 / 2 / 3 | Valkyrie / Strider / Anvil |
+| M | Cycle arena (Scrapyard / Turbine Towers / Gauntlet) |
