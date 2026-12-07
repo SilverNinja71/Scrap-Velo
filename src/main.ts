@@ -8,8 +8,10 @@ import { wireShell } from './game/shell';
 import { SimLoop } from './game/simLoop';
 import { InputManager } from './input/inputManager';
 import { ArenaView } from './render/arenaView';
+import { createBackdrop } from './render/backdrop';
 import { BotViews } from './render/botViews';
 import { CameraRig } from './render/cameraRig';
+import { createEnvironment } from './render/environment';
 import { Fx } from './render/fx';
 import { Hud } from './render/hud';
 import { PostPipeline } from './render/postprocessing';
@@ -25,6 +27,9 @@ import type { SimEvent } from './sim/events';
  */
 const app = document.getElementById('app')!;
 const { renderer, scene, sun, sky } = createScene(app);
+// Studio environment for metal reflections, and distant megastructures shared by every arena.
+scene.environment = createEnvironment(renderer);
+scene.add(createBackdrop());
 const sandbox = new Sandbox();
 let world = sandbox.world;
 const playerId = sandbox.playerId;
@@ -142,11 +147,16 @@ function handleEvents(): void {
     if (e.type === 'hit' && (e.attacker === playerId || e.target === playerId)) {
       const s = Math.min(1, e.speedMph / 100);
       rig.shake(0.25 + 0.6 * s, e.dir);
-      if (e.speedMph >= 80) rig.kick(6);
+      // FOV punch scales with impact speed: nothing on a tap, 6° on an 80 mph+ hit.
+      if (e.speedMph >= 30) rig.kick(Math.min(6, 6 * ((e.speedMph - 30) / 50)));
     } else if (e.type === 'clash' && (e.a === playerId || e.b === playerId)) {
       rig.shake(0.6);
     } else if (e.type === 'barrierBreak' || (e.type === 'wallImpact' && e.bot === playerId && e.speedMph > 40)) {
       rig.shake(0.35, e.normal);
+    } else if (e.type === 'jet' && e.kind === 'dash' && e.bot === playerId) {
+      rig.kick(4); // the dash reads as a burst of speed before the speed itself arrives
+    } else if (e.type === 'dodge' && e.bot === playerId) {
+      rig.shake(0.15, e.dir);
     } else if (e.type === 'shockwave') {
       rig.shake(0.3);
     }

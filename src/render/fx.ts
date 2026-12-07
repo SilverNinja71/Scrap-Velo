@@ -1,6 +1,5 @@
 import {
   AdditiveBlending,
-  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
@@ -12,7 +11,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
   Points,
   PointsMaterial,
   Quaternion,
@@ -21,6 +19,7 @@ import {
 } from 'three';
 import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
+import { chamferBox, GLOW, metal } from './materials';
 import { PALETTE } from './palette';
 
 /**
@@ -72,12 +71,24 @@ export class Fx {
       new PointsMaterial({ size: 0.38, map: dotTexture(), vertexColors: true, transparent: true, blending: AdditiveBlending, depthWrite: false }),
     );
     sparks.frustumCulled = false;
+    // Sparks are HDR so they bloom (visual-direction spec: only visors, thrusters, cores and sparks glow).
+    // Their size is in metres, so a spark a metre from the lens would fill a tenth of the screen and bloom
+    // into an orb: cap the on-screen size at under 2 % of the view height (`scale` is half of it).
+    const sparkMat = sparks.material as PointsMaterial;
+    sparkMat.color.setScalar(GLOW);
+    sparkMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <logdepthbuf_vertex>',
+        'gl_PointSize = min( gl_PointSize, scale * 0.035 );\n#include <logdepthbuf_vertex>',
+      );
+    };
+    sparkMat.customProgramCacheKey = () => 'scrapvelo-spark';
     this.group.add(sparks);
 
     // Base white material lets per-instance `setColorAt` tint barrier chunks orange and sheared armor to match each chassis.
     this.debris = new InstancedMesh(
-      new BoxGeometry(0.55, 0.22, 0.55),
-      new MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.22 }),
+      chamferBox(0.55, 0.22, 0.55, 0.05),
+      metal(0xffffff, { metalness: 0.85, roughness: 0.32 }),
       MAX_DEBRIS,
     );
     this.debris.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -151,7 +162,8 @@ export class Fx {
     this.ringHead = (this.ringHead + 1) % MAX_RINGS;
     r.mesh.position.copy(at);
     r.mesh.quaternion.setFromUnitVectors(RING_AXIS, normal ?? UP);
-    r.mat.color.setHex(colorHex);
+    // Slightly HDR, so a shockwave flashes through the bloom as it expands.
+    r.mat.color.setHex(colorHex).multiplyScalar(1.6);
     r.life = 0.35;
     r.radius = radius;
     r.mesh.visible = true;

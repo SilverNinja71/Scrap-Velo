@@ -1,6 +1,8 @@
 import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ARCHETYPE_IDS, type ArchetypeId } from '../sim/archetypes';
+import { applyMetalFinish } from './materials';
+import { CHASSIS_COLORS } from './palette';
 
 export interface BotModelInstance {
   root: Group;
@@ -44,13 +46,19 @@ export function preloadBotModels(): void {
       .loadAsync(`./models/${arch}.glb`)
       .then((gltf) => {
         const root = gltf.scene;
+        const finished = new Set<Material>();
         root.traverse((o) => {
           if (!(o instanceof Mesh)) return;
           o.castShadow = true;
           o.receiveShadow = true;
           o.geometry.userData.sharedGeo = true;
           for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-            if (m) m.userData.sharedMat = true;
+            if (!m) continue;
+            m.userData.sharedMat = true;
+            if (!finished.has(m)) {
+              finished.add(m);
+              finishHull(m, arch);
+            }
           }
         });
         cache.set(arch, root);
@@ -60,6 +68,23 @@ export function preloadBotModels(): void {
         // Offline/test fallback: procedural BotView remains active with zero errors.
       });
   }
+}
+
+/**
+ * Visual-direction armour finish for the GLB's painted hull materials (Primary, Secondary, Frame,
+ * Trim): metallic PBR in the spec range with the chassis's Fresnel rim, and the soft knee that keeps
+ * lit armour under the bloom threshold. The emissive materials (visor/core, thruster glow) are left
+ * as authored: they are the parts meant to bloom.
+ */
+function finishHull(m: Material, arch: ArchetypeId): void {
+  if (!(m instanceof MeshStandardMaterial)) return;
+  if (m.emissive.getHex() !== 0 && m.emissiveIntensity > 0) return;
+  const frame = /frame/i.test(m.name);
+  applyMetalFinish(m, {
+    metalness: frame ? 0.92 : 0.88,
+    roughness: frame ? 0.36 : /secondary|trim/i.test(m.name) ? 0.26 : 0.3,
+    rim: frame ? undefined : CHASSIS_COLORS[arch].rim,
+  });
 }
 
 /**

@@ -15,6 +15,8 @@ const CAMERA_RADIUS = 0.5;
 const CAMERA_MARGIN = 0.4;
 /** Radians below the view centre at which the camera checks for low walls filling the bottom of the screen. */
 const LOWER_VIEW_PITCH = [0.3, 0.45, 0.6];
+/** FOV follow rate (1/s): about 90 % of a speed change shows within a quarter second. */
+const FOV_RESPONSE = 9;
 
 /** The rig's feel-tuning numbers (the tuning panel exports and restores these). */
 export interface CameraTuning {
@@ -200,7 +202,8 @@ export class CameraRig implements CameraTuning {
     this.camera.rotateZ(s * 0.04 * n2);
 
     const targetFov = this.fovMin + (this.fovMax - this.fovMin) * smooth;
-    this.fov += (targetFov - this.fov) * (1 - Math.exp(-4 * dt));
+    // Fast response so a boost widens the view and a brake snaps it back (weight, not float).
+    this.fov += (targetFov - this.fov) * (1 - Math.exp(-FOV_RESPONSE * dt));
     this.fovKick = Math.max(0, this.fovKick - dt * 40);
     const f = this.fov + this.fovKick;
     if (Math.abs(this.camera.fov - f) > 0.01) {

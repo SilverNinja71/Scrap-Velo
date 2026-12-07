@@ -1,14 +1,19 @@
-import { Vector2, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
+import { HalfFloatType, Vector2, WebGLRenderTarget, type PerspectiveCamera, type Scene, type WebGLRenderer } from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
 /**
- * Selective emissive bloom pipeline (three.js r187):
- * RenderPass -> UnrealBloomPass (high threshold so matte hulls never wash out) -> OutputPass (ACES + sRGB).
- * Zero per-frame allocations; toggleable for low-end laptops via `setBloom(false)`.
+ * Selective bloom by luminance (visual-direction spec: threshold 1.0). The scene renders into a
+ * half-float, 4× MSAA target in linear HDR (the renderer's own antialias does not reach an offscreen
+ * target), the bloom pass picks out only pixels brighter than 1.0, and OutputPass applies ACES tone
+ * mapping and sRGB once at the end. Lit armour is soft-capped just under 1.0 (materials.ts), so only
+ * GLOW colours bloom: visors, thruster cores, reactor rings, sparks. Toggle with `setBloom(false)`
+ * on low-end laptops. Zero per-frame allocations.
  */
+export const BLOOM = { threshold: 1.0, strength: 0.55, radius: 0.35 };
+
 export class PostPipeline {
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
@@ -24,10 +29,11 @@ export class PostPipeline {
   ) {
     const w = window.innerWidth || 1280;
     const h = window.innerHeight || 720;
-    this.composer = new EffectComposer(renderer);
+    const size = renderer.getDrawingBufferSize(new Vector2());
+    const target = new WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), { type: HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(renderer, target);
     this.composer.addPass(new RenderPass(scene, camera));
-    // Threshold 1.35 keeps matte stark-white hull plates razor-crisp while glowing only HDR emissives (visors, nozzles, rails, cores, sparks).
-    this.bloomPass = new UnrealBloomPass(new Vector2(w, h), 0.34, 0.28, 1.35);
+    this.bloomPass = new UnrealBloomPass(new Vector2(w, h), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this.syncSize();
@@ -41,6 +47,7 @@ export class PostPipeline {
     this.enabled = on;
   }
 
+  /** Matches the renderer's size and (capped) pixel ratio; cheap when nothing changed. */
   syncSize(): void {
     const w = window.innerWidth || 1280;
     const h = window.innerHeight || 720;
@@ -51,7 +58,6 @@ export class PostPipeline {
     this.lastDpr = dpr;
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
-    this.bloomPass.setSize(Math.max(1, Math.floor(w * dpr)), Math.max(1, Math.floor(h * dpr)));
   }
 
   render(): void {
