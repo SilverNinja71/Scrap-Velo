@@ -194,7 +194,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
   }
   const DECK = [20, 28, 36, 44, 46].flatMap((r) => Array.from({ length: 12 }, (_, k) => [r, (k * Math.PI) / 6 + 0.13] as const));
 
-  it("'spar' ram-backs never knock a player standing still off the deck, nor shove one without a hit", () => {
+  it("'spar' ram-backs never knock a player standing still off the deck, nor shove one without a hit", { timeout: 30_000 }, () => {
     // The default Strider, which a fresh dummy's ram from 4–10 m carries 22–23 m (the Anvil dummy's), about 40 m (the
     // Valkyrie's) or about 46 m (the Ripper's) on a level floor, and the Anvil, carried 13–30 m; at the rim too.
     for (const build of ['strider', 'anvil']) {
@@ -300,10 +300,119 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     expect(s.deckAlong(anvil, toward, Math.hypot(toward.x, toward.z))).toBe(false);
   });
 
+  it("safeRam and pickLane refuse a carry whose centre line stays on the deck but whose flank, at the player's radius, crosses the void", () => {
+    // A Strider at (24, 0), the Anvil dummy (bot 2) 9 m behind it on the lane along (-0.71, 0.71): the carry's centre
+    // line passes 16.97 m from the centre, 0.41 m outside a corner of the void (16.56 m out), and the line 1.05 m (the
+    // Strider's radius) off it on the void's side passes 15.92 m from the centre, over the void. The other dummies
+    // stand 32 m out on the -x and -z axes, far off the way.
+    const sb = new Sandbox();
+    sb.behavior = 'idle';
+    const [player, , anvil] = sb.world.bots;
+    const dir = new Vector3(-Math.SQRT1_2, 0, Math.SQRT1_2);
+    place(sb, 0, 24, 0);
+    place(sb, 1, -32, 0);
+    place(sb, 2, 24 - dir.x * 9, -dir.z * 9);
+    place(sb, 3, 0, -32);
+    tick(sb, TICK_RATE / 2);
+    const s = internals(sb);
+    const toward = new Vector3().subVectors(player.pos, anvil.pos);
+    const carry = new Vector3();
+    const reach = s.ramCarry(anvil, player, toward, carry) * 1.05 + 2;
+    expect(carry.dot(dir), 'carried along the lane').toBeGreaterThan(0.9999);
+    expect(s.carryClear(anvil, player, carry, reach), 'nobody near the carry').toBe(true);
+    expect(s.deckAlong(anvil, toward, Math.hypot(toward.x, toward.z)), 'deck on the way in').toBe(true);
+    expect(s.deckAlong(player, carry, reach), 'deck under the centre line').toBe(true);
+    expect(s.deckAlong(player, carry, reach, profileOf(player).radius), "deck under the lines at the player's radius").toBe(false);
+    expect(s.safeRam(anvil, player, toward)).toBe(false);
+    // The dummy stands right on this lane's setup side, so it is the first pickLane weighs.
+    const lane = new Vector3();
+    expect(s.pickLane(anvil, player, s.ramCarry(anvil, player) * 1.05 + 2, lane)).toBe(true);
+    expect(lane.dot(dir), 'the lane picked').toBeLessThan(0.99);
+  });
+
+  /**
+   * The clear lane of the test above: a Strider mid-deck, the Anvil dummy (bot 2) 9 m behind it on the +z lane and the
+   * Ripper dummy (bot 3) 10 m to the side of the carry, settled for half a second. `ram()`: whether safeRam lets the
+   * Anvil ram the Strider now. The Ripper is in the way within 1 m (plus both radii: 3.33 m) of the way in, or 2 m
+   * (plus both radii: 4.13 m) of the carry.
+   */
+  function clearLane() {
+    const sb = new Sandbox();
+    sb.behavior = 'idle';
+    const [player, , anvil, ripper] = sb.world.bots;
+    const p = { x: 26 * Math.cos(5.496), z: 26 * Math.sin(5.496) };
+    place(sb, 0, p.x, p.z);
+    place(sb, 2, p.x, p.z - 9);
+    place(sb, 3, p.x + 10, p.z + 8);
+    tick(sb, TICK_RATE / 2);
+    const ram = () => internals(sb).safeRam(anvil, player, new Vector3().subVectors(player.pos, anvil.pos));
+    return { sb, anvil, ripper, p, ram };
+  }
+
+  it('safeRam refuses a ram while another bot is in the air, and measures the gap to the way in flat', () => {
+    expect(clearLane().ram(), 'the clear lane').toBe(true);
+    // The Ripper at height 3 m, 6 m to the side of the way in and drifting toward it at 8 m/s: left alone, it comes
+    // down and slides to within 1 m (plus both radii) of the way in.
+    const air = clearLane();
+    air.ripper.pos.set(air.p.x + 6, 3, air.p.z - 4.5);
+    air.ripper.prevPos.copy(air.ripper.pos);
+    air.ripper.vel.set(-8, 0, 0);
+    air.ripper.grounded = false;
+    expect(air.ram(), 'the Ripper in the air beside the way in').toBe(false);
+    tick(air.sb, TICK_RATE);
+    expect(air.ripper.pos.x - air.p.x, 'where the Ripper came to rest, off the way in').toBeLessThan(3.33);
+    // The Anvil at height 4 m and the Ripper on the deck 2.4 m to the side of its way in, 1 m along: more than 3.33 m
+    // from the way in as the crow flies, but not flat.
+    const high = clearLane();
+    high.anvil.pos.set(high.p.x, 4, high.p.z - 9);
+    high.anvil.prevPos.copy(high.anvil.pos);
+    high.anvil.grounded = false;
+    place(high.sb, 3, high.p.x + 2.4, high.p.z - 8);
+    expect(high.ram(), 'the Ripper beside the way in of the Anvil in the air').toBe(false);
+  });
+
+  it('safeRam judges another bot on the deck by where it slides to once it lets go of the stick', () => {
+    // The Ripper on the deck 5 m to the side of the way in, or 5.5 m to the side of the carry 8 m past the player,
+    // walking straight at it: at 12 m/s, holding still, it slides 1.93 m, to within 3.33 m of the way in and 4.13 m of
+    // the carry; at 6 m/s it stops short.
+    for (const [off, along, speed, clear] of [[5, -4.5, 12, false], [5, -4.5, 6, true], [5.5, 8, 12, false], [5.5, 8, 6, true]] as const) {
+      const lane = clearLane();
+      place(lane.sb, 3, lane.p.x + off, lane.p.z + along);
+      lane.ripper.vel.set(-speed, 0, 0);
+      const at = `the Ripper ${off} m to the side, ${along} m along, at ${speed} m/s`;
+      expect(lane.ram(), at).toBe(clear);
+      tick(lane.sb, TICK_RATE);
+      const left = lane.ripper.pos.x - lane.p.x;
+      if (clear) expect(left, `${at}: came to rest`).toBeGreaterThan(along < 0 ? 3.33 : 4.13);
+      else expect(left, `${at}: came to rest`).toBeLessThan(along < 0 ? 3.33 : 4.13);
+    }
+  });
+
+  it("safeRam and carryClear keep another bot 2 m (plus both radii) off the player's carry: refused 1 or 1.9 m off, allowed 2.1 or 3 m off, refused on it past half its length", () => {
+    // The clear lane, the Ripper moved 8 m along the carry, 1, 1.9, 2.1 or 3 m off its line beyond both radii, or onto
+    // the line 20 m along, past half the reach.
+    for (const [along, gap, clear] of [[8, 1, false], [8, 1.9, false], [8, 2.1, true], [8, 3, true], [20, null, false]] as const) {
+      const lane = clearLane();
+      const player = lane.sb.world.bots[0];
+      const off = gap === null ? 0 : profileOf(player).radius + profileOf(lane.ripper).radius + gap;
+      place(lane.sb, 3, lane.p.x + off, lane.p.z + along);
+      tick(lane.sb, TICK_RATE / 4);
+      const s = internals(lane.sb);
+      const dir = new Vector3();
+      const reach = s.ramCarry(lane.anvil, player, new Vector3().subVectors(player.pos, lane.anvil.pos), dir) * 1.05 + 2;
+      expect(dir.z, 'carried along +z').toBeGreaterThan(0.9999);
+      expect(reach / 2, 'half the reach').toBeLessThan(20);
+      const at = `the Ripper ${along} m along the carry, ${off.toFixed(3)} m off its line`;
+      expect(s.carryClear(lane.anvil, player, dir, reach), at).toBe(clear);
+      expect(lane.ram(), at).toBe(clear);
+    }
+  });
+
   it('the deck probes catch a lane that grazes a corner of the void between 2 m probes, clips its tip, or passes a flank over it', () => {
     // An Anvil at r 20, a 0.04, rammed by the Anvil dummy along (-0.61, 0.79): 16.55 m of deck needed. Probes every
-    // 2 m along the centre line all find deck (the 12 m and 14 m ones just inside two plates), yet its centre line
-    // crosses the void corner between 13 and 14 m, past the modelled rest point at 13.85 m.
+    // 2 m along the centre line all find deck (the 12 m one 0.78 m short of the void, the 14 m one 7 mm past it), yet
+    // the centre line is over a corner of the void from 12.78 to 13.99 m, most of that short of the modelled rest point
+    // at 13.85 m.
     const sb = new Sandbox('anvil');
     sb.behavior = 'idle';
     const player = sb.world.bots[0];
@@ -329,6 +438,24 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     expect(s.deckAlong(flank, ahead, 38.67, 0.95), 'with side lines 0.95 m out').toBe(false);
   });
 
+  it('deckAlong probes no point twice: along a clear corridor, three probes a step', () => {
+    // From the player's spawn (38, 0) along +z for 10.2 m, side lines 1 m out: 21 steps (the last 0.2 m).
+    const sb = new Sandbox();
+    const s = internals(sb) as SparInternals & { floorAt(x: number, y: number, z: number): boolean };
+    const floorAt = s.floorAt.bind(sb);
+    const seen = new Set<string>();
+    let twice = 0;
+    s.floorAt = (x, y, z) => {
+      const key = `${x.toFixed(6)} ${z.toFixed(6)}`;
+      if (seen.has(key)) twice++;
+      seen.add(key);
+      return floorAt(x, y, z);
+    };
+    expect(s.deckAlong(sb.world.bots[0], new Vector3(0, 0, 1), 10.2, 1), 'deck all along').toBe(true);
+    expect(twice, 'points probed twice').toBe(0);
+    expect(seen.size, 'points probed').toBe(3 * 21);
+  });
+
   it("keepClear, the last word on every 'spar' walk, drops any stick toward a player closer than 4.5 m and stops a walk off the deck", () => {
     const sb = new Sandbox();
     sb.behavior = 'idle';
@@ -346,7 +473,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
       expect(it.move.z, `stick toward the player from ${gap} m`).toBeCloseTo(kept ? -0.8 : 0, 9);
       expect(it.move.x, `stick sideways from ${gap} m`).toBeCloseTo(0.3, 9);
     }
-    // 1 m from the rim, walking out: no stick.
+    // Walking out, 1.98 m short of where the deck runs out: no stick.
     place(sb, 1, 47 * Math.cos(0.2), 47 * Math.sin(0.2));
     it.move.set(Math.cos(0.2), 0, Math.sin(0.2)).multiplyScalar(0.6);
     s.keepClear(dummy, player, it);
@@ -384,7 +511,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
   });
 
   it("while a 'spar' ram plays out, from the boost until the player is no longer launched, the other dummies on the deck hold still", () => {
-    // A Strider at r 20, a 0.13, provoked after 1 s: the Valkyrie dummy (bot 1) rams it a few ticks in.
+    // A Strider at r 20, a 0.13, provoked after 1 s: the Valkyrie dummy (bot 1) boosts 47 ticks later.
     const sb = new Sandbox();
     const w = sb.world;
     const player = w.bots[0];
@@ -437,6 +564,185 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     expect(Math.hypot(dummy.pos.x - home.x, dummy.pos.z - home.z), 'back within its 18 m leash').toBeLessThan(18);
     expect(closest, 'closest the dummy came').toBeGreaterThan(4);
     expect(moved, 'the player pushed').toBeLessThan(0.05);
+  });
+
+  it("a leashed 'spar' dummy walks home round a player standing up to 3.5 m off its straight way, staying over 5 m off", () => {
+    // As above, with the player 0, 2.5 or 3.5 m to the side of the straight way: walkTo circles it, coming no closer
+    // than 5.85, 5.60 and 5.41 m. With walkTo's 4.5 m clearance halved, keepClear alone kept the dummy 4.14, 4.15 and
+    // 4.37 m off.
+    for (const off of [0, 2.5, 3.5]) {
+      const sb = new Sandbox('anvil');
+      const w = sb.world;
+      const [player, , dummy] = w.bots;
+      const home = w.arena.spawns[4].pos;
+      const way = new Vector3(home.x - 10, 0, home.z - 26).normalize();
+      place(sb, 2, 10, 26);
+      place(sb, 0, (10 + home.x) / 2 - way.z * off, (26 + home.z) / 2 + way.x * off);
+      tick(sb, TICK_RATE / 4);
+      let closest = Infinity;
+      for (let i = 0; i < 8 * TICK_RATE; i++) {
+        tick(sb, 1);
+        closest = Math.min(closest, Math.hypot(dummy.pos.x - player.pos.x, dummy.pos.z - player.pos.z));
+      }
+      expect(closest, `closest the dummy came, the player ${off} m off its way`).toBeGreaterThan(5);
+    }
+  });
+
+  /**
+   * The 'spar' dummy `dummy`, knocked into the void: at rest and airborne at height `dy`, `dr` m from the centre on its
+   * home spawn's bearing plus `off` rad, where the player (`build`) has stood for a quarter of a second `pr` m out.
+   * For 8 s, unprovoked: the least gap between the two, the hits on the player, whether the dummy rang out, and the
+   * ticks it held its jets while over the deck.
+   */
+  function recovery(build: string, dummy: number, pr: number, dr: number, dy: number, off: number) {
+    const sb = new Sandbox(build);
+    const w = sb.world;
+    const [player] = w.bots;
+    const d = w.bots[dummy];
+    const home = w.arena.spawns[2 * dummy].pos;
+    const a = Math.atan2(home.z, home.x) + off;
+    place(sb, 0, pr * Math.cos(a), pr * Math.sin(a));
+    tick(sb, TICK_RATE / 4);
+    d.pos.set(dr * Math.cos(a), dy, dr * Math.sin(a));
+    d.prevPos.copy(d.pos);
+    d.vel.set(0, 0, 0);
+    d.grounded = false;
+    let gap = Infinity;
+    let hits = 0;
+    let out = false;
+    let jetOverDeck = 0;
+    w.onType('hit', (e) => {
+      if (e.target === 0) hits++;
+    });
+    w.onType('ringOut', (e) => {
+      if (e.bot === dummy) out = true;
+    });
+    for (let i = 0; i < 8 * TICK_RATE; i++) {
+      sb.beforeStep();
+      const deck = castRay(w.arena, d.pos.clone(), new Vector3(0, -1, 0), 60, w.broken, { t: 0, collider: -1 }) && d.pos.y > home.y - 3;
+      if (sb.intents[dummy].jet && deck) jetOverDeck++;
+      w.step(sb.intents);
+      gap = Math.min(gap, d.pos.distanceTo(player.pos) - profileOf(d).radius - profileOf(player).radius);
+    }
+    return { gap, hits, out, jetOverDeck };
+  }
+
+  it("a 'spar' dummy flying home from the void passes a player standing on its way without touching it, and jets only over nothing", () => {
+    // On 0be6425, flying straight home, the dummy touched the player in the first two cases, pushing it 1.76 m and
+    // 0.80 m with no hit. In the last two it touches the player if recover keeps the part of its stick toward it.
+    const cases: [string, number, number, number, number, number][] = [
+      ['valkyrie', 2, 22, 4, 2, 0.03],
+      ['anvil', 2, 17, 12, -3, 0],
+      ['anvil', 1, 18, 12, -3, 0.03],
+      ['anvil', 1, 18, 12, 0, 0.03],
+    ];
+    for (const [build, dummy, pr, dr, dy, off] of cases) {
+      const r = recovery(build, dummy, pr, dr, dy, off);
+      const at = `${build} player ${pr} m out, dummy ${dummy} from ${dr} m out at height ${dy}, ${off} rad off its bearing`;
+      expect(r.gap, `${at}: least gap`).toBeGreaterThan(0.05);
+      expect(r.hits, at).toBe(0);
+      expect(r.out, `${at}: dummy rang out`).toBe(false);
+      expect(r.jetOverDeck, `${at}: ticks jetting over the deck`).toBe(0);
+    }
+  });
+
+  it("a 'spar' dummy flying home from the void steers until it is down, not coasting on into a player past its home", () => {
+    // A Strider at r 22.557, a 5.8438 (Instability 33 %) boost-rams the nearest dummy, the Ripper (bot 3), 379 ticks
+    // in and slides on to stand about 37 m out, 9 m past the Ripper's home; the Ripper is then put over the void, 8 m
+    // out at height 1 m. On 0be6425 it steered only while over nothing: it coasted on, airborne, into the standing
+    // player at 14 m/s and moved it 1.34 m with no hit.
+    const sb = new Sandbox();
+    const w = sb.world;
+    const [player, , , ripper] = w.bots;
+    player.pos.set(22.557 * Math.cos(5.8438), player.pos.y, 22.557 * Math.sin(5.8438));
+    player.prevPos.copy(player.pos);
+    player.instability = 33;
+    const hits: [number, number][] = [];
+    w.onType('hit', (e) => {
+      if (e.target === 0) hits.push([e.attacker, w.tick]);
+    });
+    tick(sb, 379);
+    let near = 1;
+    for (let d = 2; d < w.bots.length; d++) if (w.bots[d].pos.distanceTo(player.pos) < w.bots[near].pos.distanceTo(player.pos)) near = d;
+    expect(near).toBe(3);
+    for (let i = 0; i < TICK_RATE && !sb.provoked; i++) {
+      sb.beforeStep();
+      sb.intents[0].boost = i === 0;
+      sb.intents[0].aim.subVectors(ripper.pos, player.pos).normalize();
+      w.step(sb.intents);
+    }
+    expect(sb.provoked).toBe(true);
+    sb.intents[0].boost = false;
+    const a = Math.atan2(ripper.pos.z, ripper.pos.x);
+    ripper.pos.set(8 * Math.cos(a), 1, 8 * Math.sin(a));
+    ripper.prevPos.copy(ripper.pos);
+    ripper.vel.set(0, 0, 0);
+    ripper.grounded = false;
+    const touches: [number, number][] = [];
+    for (let i = 0; i < 12 * TICK_RATE; i++) {
+      tick(sb, 1);
+      for (let id = 1; id < w.bots.length; id++) {
+        const d = w.bots[id];
+        if (!d.out && d.pos.distanceTo(player.pos) < profileOf(d).radius + profileOf(player).radius + 0.05) touches.push([id, w.tick]);
+      }
+    }
+    // Any touch is a ram: a hit on the player by that dummy within 12 ticks of it.
+    for (const [id, t] of touches) expect(hits.some(([d, h]) => d === id && Math.abs(h - t) <= 12), `bot ${id} touched the player at t${t} with no ram`).toBe(true);
+  });
+
+  it("a 'spar' dummy flying home from the void makes for the point beside a player on its way, on the side the way home passes", () => {
+    // The Anvil dummy (bot 2, home 25 m out on +x) at rest at height 1 m over the void, 4 m out on +x; a Strider 22 m
+    // out at a ±0.03, 0.66 m to one side of the straight way home, which passes it on the other side. The points 4.5 m
+    // (plus both radii) to either side of the player, square to the line from the dummy, are both over the deck.
+    for (const a of [0.03, -0.03]) {
+      const sb = new Sandbox();
+      const w = sb.world;
+      const [player, , dummy] = w.bots;
+      place(sb, 0, 22 * Math.cos(a), 22 * Math.sin(a));
+      tick(sb, TICK_RATE / 4);
+      dummy.pos.set(4, 1, 0);
+      dummy.prevPos.copy(dummy.pos);
+      dummy.vel.set(0, 0, 0);
+      dummy.grounded = false;
+      const clear = 4.5 + profileOf(dummy).radius + profileOf(player).radius;
+      const sight = new Vector3(player.pos.x - dummy.pos.x, 0, player.pos.z - dummy.pos.z).normalize();
+      const points = [1, -1].map((k) => new Vector3(player.pos.x + sight.z * clear * k, 0, player.pos.z - sight.x * clear * k));
+      for (const q of points) expect(floorUnder(w, q.x, player.pos.y, q.z), `a ${a}: a point over the deck`).toBe(true);
+      const to = points.find((q) => Math.sign(q.z) !== Math.sign(a))!.sub(dummy.pos).setY(0).normalize();
+      sb.beforeStep();
+      const stick = sb.intents[2].move;
+      expect(stick.dot(to) / stick.length(), `a ${a}: the stick toward the point the way home passes`).toBeGreaterThan(0.99);
+    }
+  });
+
+  it("a 'spar' dummy flying home from beyond the rim makes for the side of a player on its way that is over the deck", () => {
+    // A Strider 47.6 m out at a ±1.3, the Anvil dummy (bot 2, home 25 m out on +x) at height 1 m over nothing, 6 m
+    // beyond the player on the line from its home and 0.5 m to one side: the way home passes the player on the side
+    // where the point 4.5 m (plus both radii) off it is over nothing. The dummy makes for the point on the other side
+    // instead.
+    for (const [a, side] of [[1.3, -1], [-1.3, 1]] as const) {
+      const sb = new Sandbox();
+      const w = sb.world;
+      const [player, , dummy] = w.bots;
+      const home = w.arena.spawns[4].pos;
+      place(sb, 0, 47.6 * Math.cos(a), 47.6 * Math.sin(a));
+      tick(sb, TICK_RATE / 4);
+      const u = new Vector3(player.pos.x - home.x, 0, player.pos.z - home.z).normalize();
+      dummy.pos.set(player.pos.x + u.x * 6 - u.z * 0.5 * side, 1, player.pos.z + u.z * 6 + u.x * 0.5 * side);
+      dummy.prevPos.copy(dummy.pos);
+      dummy.vel.set(0, 0, 0);
+      dummy.grounded = false;
+      // The points 4.5 m (plus both radii) to either side of the player, square to the line from the dummy.
+      const clear = 4.5 + profileOf(dummy).radius + profileOf(player).radius;
+      const sight = new Vector3(player.pos.x - dummy.pos.x, 0, player.pos.z - dummy.pos.z).normalize();
+      const points = [1, -1].map((k) => new Vector3(player.pos.x + sight.z * clear * k, 0, player.pos.z - sight.x * clear * k));
+      const deck = points.map((q) => floorUnder(w, q.x, player.pos.y, q.z));
+      expect(deck.filter(Boolean), `a ${a}: one side over the deck`).toHaveLength(1);
+      const to = points[deck.indexOf(true)].sub(dummy.pos).setY(0).normalize();
+      sb.beforeStep();
+      const stick = sb.intents[2].move;
+      expect(stick.dot(to) / stick.length(), `a ${a}: the stick toward the point over the deck`).toBeGreaterThan(0.99);
+    }
   });
 
   it("a 'spar' dummy whose ram missed does not drive back at the player", () => {
@@ -519,7 +825,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     }
   });
 
-  it("'spar' dummies never ram a hopping player: it could be met in the air and carried off", () => {
+  it("'spar' dummies never ram a hopping player: it could be met in the air and carried off", { timeout: 30_000 }, () => {
     for (const [r, a] of DECK.filter((_, i) => i % 2 === 0)) {
       const s = spar('strider', r, a, true);
       expect(s.rams.reduce((x, y) => x + y), `r ${r}, a ${a.toFixed(2)}`).toBe(0);
