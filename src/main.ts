@@ -1,9 +1,10 @@
 import { Vector3 } from 'three';
 import './style.css';
 import { ARENAS, ARENA_IDS, type ArenaId } from './arenas';
+import { PRESETS } from './data/presets';
 import { openDebugPanel } from './game/debugPanel';
 import { PlayerController } from './game/playerController';
-import { Sandbox } from './game/sandbox';
+import { Sandbox, toBuild, type BuildSpec } from './game/sandbox';
 import { wireShell } from './game/shell';
 import { SimLoop } from './game/simLoop';
 import { InputManager } from './input/inputManager';
@@ -17,13 +18,12 @@ import { Hud } from './render/hud';
 import { PostPipeline } from './render/postprocessing';
 import { createScene, fitRenderer, refitIfPixelRatioChanged } from './render/scene';
 import { Sfx } from './render/sfx';
-import type { ArchetypeId } from './sim/archetypes';
 import type { SimEvent } from './sim/events';
 
 /**
- * Scrap-Velo (Titan Swing) entry point: fixed 120 Hz simulation, interpolated
- * Three.js r187 rendering with offline PMREM IBL, selective bloom, zero-rig
- * Blender bot GLBs with modular armor shearing, and 3 playable arenas.
+ * Scrap-Velo (Titan Swing) entry point: fixed 120 Hz simulation, interpolated Three.js r187 rendering with
+ * an offline PMREM studio environment, key and rim lights and selective bloom; bots built by the 6-socket
+ * assembler from data/parts.ts loadouts; the Thruster Toybox test arena first, then the Section 3 arenas.
  */
 const app = document.getElementById('app')!;
 const { renderer, scene, sun, sky } = createScene(app);
@@ -45,12 +45,17 @@ const sfx = new Sfx();
 const fx = new Fx(world);
 let arenaView = new ArenaView(world);
 scene.add(arenaView.group, fx.group);
-hud.setArenaName(ARENAS[0].label);
+hud.setArenaName(ARENAS.find((a) => a.id === sandbox.arenaId)?.label ?? sandbox.arenaId);
 
-const views = new BotViews(world, scene, (pos, dir, hullColor, stage) => {
-  fx.armorDebrisBurst(pos, dir, hullColor, stage);
-  sfx.playPlateShear(stage);
-});
+const views = new BotViews(
+  world,
+  scene,
+  (pos, dir, hullColor, stage) => {
+    fx.armorDebrisBurst(pos, dir, hullColor, stage);
+    sfx.playPlateShear(stage);
+  },
+  (id) => sandbox.paintOf(id),
+);
 views.sync();
 const renderPosOf = views.renderPosOf;
 
@@ -61,14 +66,14 @@ bindWorldEvents();
 let last = performance.now();
 let debugGui: { destroy(): void } | null = null;
 
-/** The player's chassis switch, for the 1/2/3 keys and the tuning panel alike: sim, model, feed. */
-function setChassis(arch: ArchetypeId): void {
-  sandbox.setPlayerArchetype(arch);
+/** The player's build switch, for the 1–5 keys and the tuning panel's assembler alike: sim, model, feed. */
+function setChassis(spec: BuildSpec): void {
+  sandbox.setPlayerBuild(spec);
   views.sync();
-  hud.pushFeed(`Chassis: ${arch.toUpperCase()}`);
+  hud.pushFeed(`Build: ${toBuild(spec).name.toUpperCase()}`);
 }
 
-/** Switches between Orbital Scrapyard, Magnetic Turbine Towers, and Gauntlet Time Trial cleanly. */
+/** Switches cleanly between the arenas (M cycles ARENAS: the Thruster Toybox, then the Section 1 arenas). */
 function setArena(id: ArenaId): void {
   if (id === sandbox.arenaId) return;
   const showWire = arenaView.wireframeVisible;
@@ -121,12 +126,8 @@ input.onUiKey('Backquote', async () => {
     setBloom: (on) => post.setBloom(on),
   });
 });
-const chassisKeys: [string, ArchetypeId][] = [
-  ['Digit1', 'valkyrie'],
-  ['Digit2', 'strider'],
-  ['Digit3', 'anvil'],
-];
-for (const [code, arch] of chassisKeys) input.onUiKey(code, () => setChassis(arch));
+// 1–5: the preset builds, in the order the tuning panel lists them.
+PRESETS.forEach((p, i) => input.onUiKey(`Digit${i + 1}`, () => setChassis(p.id)));
 
 wireShell({ overlay: document.getElementById('start')!, input, hud, sfx });
 
@@ -153,10 +154,8 @@ function handleEvents(): void {
       rig.shake(0.6);
     } else if (e.type === 'barrierBreak' || (e.type === 'wallImpact' && e.bot === playerId && e.speedMph > 40)) {
       rig.shake(0.35, e.normal);
-    } else if (e.type === 'jet' && e.kind === 'dash' && e.bot === playerId) {
-      rig.kick(4); // the dash reads as a burst of speed before the speed itself arrives
-    } else if (e.type === 'dodge' && e.bot === playerId) {
-      rig.shake(0.15, e.dir);
+    } else if (e.type === 'jet' && e.kind === 'boost' && e.bot === playerId) {
+      rig.kick(5); // the quick-boost reads as a burst of speed before the speed itself arrives
     } else if (e.type === 'shockwave') {
       rig.shake(0.3);
     }
@@ -182,9 +181,7 @@ function frame(now: number): void {
   sun.position.copy(playerPos).add(sunOffset);
   sun.target.position.copy(playerPos);
 
-  const aim = sandbox.intents[playerId].aim;
-  const target = world.bots[playerId].out ? null : world.grappleTarget(playerId, aim, rig.lockTarget);
-  hud.update(dt, world, playerId, rig.camera, target, rig.lockTarget, renderPosOf);
+  hud.update(dt, world, playerId, rig.camera, rig.lockTarget, renderPosOf);
 
   post.render();
   requestAnimationFrame(frame);

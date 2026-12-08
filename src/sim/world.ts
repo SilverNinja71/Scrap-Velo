@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { Arena, type ArenaDef, type Collider } from './arena';
 import type { ArchetypeId } from './archetypes';
-import { assignInPlace, cloneValue, createBot, profileOf, type Bot } from './bot';
+import { assignInPlace, chassisOf, cloneValue, createBot, profileOf, type Bot, type Chassis } from './bot';
 import { dropPivotsOnCollider, updateCableWrap, WRAP_DROP, WRAP_FLING } from './cableWrap';
 import { DT, NO_BOT, TICK_RATE, toMph } from './constants';
 import { sweptPointSphere, type Contact } from './collision';
@@ -9,9 +9,11 @@ import {
   applyLaunch,
   pressDefense,
   resolveMaceContacts,
+  resolveRamContacts,
   ringOutCredit,
   updateParry,
   type BodyContacts,
+  type BodyPairs,
 } from './combat';
 import type { SimEvent, SimEventOf, SimEventType } from './events';
 import {
@@ -34,7 +36,7 @@ import {
 } from './heat';
 import { copyIntent, neutralIntent, type BotIntent } from './intent';
 import { resetMace, updateMaceHead, updateMaceInput } from './mace';
-import { applyControl, clampSpeed, integrate, type Edges } from './movement';
+import { applyControl, bufferBoost, canQuickBoost, clampSpeed, integrate, type Edges } from './movement';
 import { defaultTuning, type Tuning } from './tuning';
 
 /** Everything needed to rewind the simulation (rollback, reconciliation, replays). */
@@ -50,14 +52,16 @@ const NEUTRAL = neutralIntent();
 const bodyNormal = new Vector3();
 const relStart = new Vector3();
 const relEnd = new Vector3();
+/** The highest edge above a bot's lowest point that it steps up onto rather than bounces off (m; collideArena). */
+const STEP_UP = 0.25;
 
 /**
  * Bit per tap button for the hit-stop input buffer (Bot.frozenHeld / frozenPresses) and for the tap
  * edges controlBot works out each tick. The grapple is a hold (press fires, release lets go), so it has no
  * tap bit: a trigger tap inside a freeze is not replayed.
  */
-const TAP_BIT = { jet: 1, dash: 2, mace: 8, defense: 16, dodge: 32 } as const;
-const TAP_MASK = TAP_BIT.jet | TAP_BIT.dash | TAP_BIT.mace | TAP_BIT.defense | TAP_BIT.dodge;
+const TAP_BIT = { jet: 1, dash: 2, boost: 4, mace: 8, defense: 16, dodge: 32 } as const;
+const TAP_MASK = TAP_BIT.jet | TAP_BIT.dash | TAP_BIT.boost | TAP_BIT.mace | TAP_BIT.defense | TAP_BIT.dodge;
 /**
  * frozenPresses only: RT, held before the freeze, was let go on a frozen tick. If it is held again when the
  * freeze ends, that let-go-and-re-grab is replayed as a release and then a press (see controlBot).
@@ -73,6 +77,7 @@ function tapsHeld(i: BotIntent): number {
   return (
     (i.jet ? TAP_BIT.jet : 0) |
     (i.dash ? TAP_BIT.dash : 0) |
+    (i.boost ? TAP_BIT.boost : 0) |
     (i.mace ? TAP_BIT.mace : 0) |
     (i.defense ? TAP_BIT.defense : 0) |
     (i.dodge ? TAP_BIT.dodge : 0)
@@ -101,8 +106,10 @@ export class World {
    * Rewritten every step before it is read, so snapshots never need it.
    */
   private readonly bodyContacts: BodyContacts = { n: 0, velBefore: [], time: [] };
+  /** Per-tick scratch: the pairs of bodies collideBots pushed apart this tick, for the boost-ram pass. */
+  private readonly bodyPairs: BodyPairs = { count: 0, list: [] };
   /** Per-call scratch for applyControl's press edges, overwritten before every call (never kept by it). */
-  private readonly edgesTmp: Edges = { jet: false, dash: false, dodge: false };
+  private readonly edgesTmp: Edges = { jet: false, boost: false, dash: false, dodge: false };
 
   constructor(arenaDef: ArenaDef, tuning: Tuning = defaultTuning()) {
     this.arena = new Arena(arenaDef);
@@ -112,8 +119,9 @@ export class World {
 
   // ---------------------------------------------------------------- setup
 
-  addBot(archetype: ArchetypeId, spawnIndex = this.bots.length, team?: number): Bot {
-    const bot = createBot(this.bots.length, archetype, team);
+  /** Adds a bot built from an archetype id or a parts loadout (bot.ts Chassis) and puts it at a spawn. */
+  addBot(chassis: Chassis, spawnIndex = this.bots.length, team?: number): Bot {
+    const bot = createBot(this.bots.length, chassis, team);
     this.bots.push(bot);
     this.respawnBot(bot.id, spawnIndex);
     return bot;
@@ -122,8 +130,9 @@ export class World {
   /**
    * Puts a bot back in play. Game modes decide when; the sandbox does it on ring-out.
    * Every transient field returns to its createBot default, so fields added later reset too, and
-   * timers frozen while the bot was out (EMP, dodge, dash, rail re-attach) cannot carry over. Only
-   * who the bot is (id, team, chassis) survives, plus Instability when `resetInstability` is false.
+   * timers frozen while the bot was out (EMP, dodge, dash, boost, rail re-attach) cannot carry over. Only
+   * who the bot is (id, team, chassis: archetype or loadout) survives, plus Instability when
+   * `resetInstability` is false.
    * Cables on the bot are cut; it stands at the spawn with neutral input and its mace hanging.
    */
   respawnBot(id: number, spawnIndex = id, resetInstability = true): void {
@@ -131,7 +140,7 @@ export class World {
     const spawn = this.arena.spawns[spawnIndex % this.arena.spawns.length];
     this.cutCablesTo(bot);
     const instability = bot.instability;
-    assignInPlace(bot, createBot(bot.id, bot.archetype, bot.team));
+    assignInPlace(bot, createBot(bot.id, chassisOf(bot), bot.team));
     if (!resetInstability) bot.instability = instability;
     bot.pos.copy(spawn.pos);
     bot.prevPos.copy(spawn.pos);
@@ -140,8 +149,20 @@ export class World {
   }
 
   setArchetype(id: number, archetype: ArchetypeId): void {
-    this.bots[id].archetype = archetype;
-    resetMace(this.bots[id]);
+    this.setChassis(id, archetype);
+  }
+
+  /**
+   * Rebuilds a bot from another archetype or loadout in place (same id, team, position and motion). Game
+   * modes respawn it afterwards if they want it at a spawn.
+   */
+  setChassis(id: number, chassis: Chassis): void {
+    const bot = this.bots[id];
+    const fresh = createBot(bot.id, chassis, bot.team);
+    bot.archetype = fresh.archetype;
+    bot.loadout = fresh.loadout;
+    bot.loadoutProfile = fresh.loadoutProfile;
+    resetMace(bot);
   }
 
   // ---------------------------------------------------------------- events
@@ -217,6 +238,7 @@ export class World {
     for (const bot of bots) if (!bot.out) clampSpeed(bot);
     for (const bot of bots) if (!bot.out && bot.hitstop <= 0) this.collideArena(bot);
     this.collideBots();
+    resolveRamContacts(this, this.bodyPairs, this.bodyContacts);
     for (const bot of bots) if (!bot.out) solveTether(this, bot);
     for (const bot of bots) if (!bot.out) clampSpeed(bot);
 
@@ -224,7 +246,13 @@ export class World {
       if (bot.out || bot.hitstop > 0) continue;
       applyHazards(this, bot);
       tryAttachRail(this, bot); // grounded bots too: landing lifts the lock on the rail last left
-      if (bot.rail.id >= 0) bot.launched = false; // Catching a rail ends a launch.
+      if (bot.rail.id >= 0) {
+        // Catching a rail ends a launch and the boost settle (the rail owns the motion) and gives back the
+        // air-jump.
+        bot.launched = false;
+        bot.boostSettling = false;
+        bot.airJumped = false;
+      }
       updateMaceHead(this, bot, bot.prevIntent.mace);
     }
     resolveMaceContacts(this, this.bodyContacts);
@@ -290,7 +318,13 @@ export class World {
     // that same tick is still the rail's free jump-off (before the dodge brake), not an air jet burst.
     let jet = (edges & TAP_BIT.jet) !== 0;
     const dodge = (edges & TAP_BIT.dodge) !== 0;
-    if (bot.rail.id >= 0 && dodge && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) {
+    const boost = (edges & TAP_BIT.boost) !== 0;
+    // A quick-boost that will really fire (pressed now, or a press waiting out the cooldown) leaves the rail the
+    // same way (a dodge, below, is unbound).
+    const boostOff = (boost || bot.boostQueue > 0) && canQuickBoost(bot);
+    // On a rail applyControl is skipped, so a press during the cooldown is buffered here.
+    if (boost && !boostOff && bot.rail.id >= 0) bufferBoost(this, bot);
+    if (bot.rail.id >= 0 && ((dodge && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) || boostOff)) {
       if (jet) {
         railJumpOff(this, bot, intent.move);
         bot.jetHeld = 0;
@@ -303,6 +337,7 @@ export class World {
     } else {
       const e = this.edgesTmp;
       e.jet = jet;
+      e.boost = boost;
       e.dash = (edges & TAP_BIT.dash) !== 0;
       e.dodge = dodge;
       applyControl(this, bot, intent, e);
@@ -329,6 +364,10 @@ export class World {
     bot.hitstun = dec(bot.hitstun);
     bot.invuln = dec(bot.invuln);
     bot.dashCooldown = dec(bot.dashCooldown);
+    bot.boostCooldown = dec(bot.boostCooldown);
+    bot.boostQueue = dec(bot.boostQueue);
+    bot.boostTime = dec(bot.boostTime);
+    bot.ramCooldown = dec(bot.ramCooldown);
     bot.dodgeCooldown = dec(bot.dodgeCooldown);
     bot.parryCooldown = dec(bot.parryCooldown);
     bot.empCooldown = dec(bot.empCooldown);
@@ -340,7 +379,16 @@ export class World {
   }
 
   private contactsTmp: { collider: Collider; contact: Contact }[] = [];
+  private readonly pushedTmp = new Vector3();
 
+  /**
+   * Pushes the bot out of the arena and sets `grounded`. Colliders are yaw-rotated boxes and upright cylinders,
+   * so every face is flat or vertical, and a contact normal between the two is always an edge or a corner. A
+   * walkable one (normal.y > 0.6) at most STEP_UP above the bot's lowest point that the bot is moving into is a
+   * step: the bot is lifted straight up onto it and keeps its speed. (Pushed out along the edge normal instead,
+   * a 6 cm plate seam would turn about 30 % of the run speed into a hop.) Contacts found together push only the
+   * depth that earlier pushes have not already cleared, so two overlapping coplanar plates do not push twice.
+   */
   private collideArena(bot: Bot): void {
     const a = this.tuning.arena;
     const c = this.tuning.combat;
@@ -350,8 +398,10 @@ export class World {
     const launched = bot.launched;
     let grounded = false;
     let impactReported = false;
+    const pushed = this.pushedTmp;
     for (let iter = 0; iter < 3; iter++) {
       if (this.arena.contacts(bot.pos, r, this.broken, this.contactsTmp) === 0) break;
+      pushed.set(0, 0, 0);
       for (const { collider, contact } of this.contactsTmp) {
         if (this.broken[collider.id]) continue;
         const nrm = contact.normal;
@@ -374,7 +424,24 @@ export class World {
           dropPivotsOnCollider(this, collider.id);
           continue;
         }
-        bot.pos.addScaledVector(nrm, contact.depth);
+        if (nrm.y > 0.6 && nrm.y < 0.999 && contact.point.y - (bot.pos.y - r) <= STEP_UP && bot.vel.x * nrm.x + bot.vel.z * nrm.z < 0) {
+          const dx = bot.pos.x - contact.point.x;
+          const dz = bot.pos.z - contact.point.z;
+          const lift = contact.point.y + Math.sqrt(Math.max(0, r * r - dx * dx - dz * dz)) - bot.pos.y;
+          if (lift > 0) {
+            bot.pos.y += lift;
+            pushed.y += lift;
+          }
+          if (bot.vel.y < 0) bot.vel.y = 0;
+          grounded = true;
+          bot.groundNormal.set(0, 1, 0);
+          continue;
+        }
+        const depth = contact.depth - pushed.dot(nrm);
+        if (depth > 0) {
+          bot.pos.addScaledVector(nrm, depth);
+          pushed.addScaledVector(nrm, depth);
+        }
         if (vn < 0) {
           const bounce = launched && -vn > c.wallBounceMinSpeed;
           bot.vel.addScaledVector(nrm, -vn * (bounce ? 1 + c.wallBounceRestitution : 1));
@@ -422,6 +489,8 @@ export class World {
     while (rec.time.length < nb * nb) rec.time.push(-1);
     for (let i = 0; i < nb; i++) rec.velBefore[i].copy(bots[i].vel);
     for (let k = 0; k < nb * nb; k++) rec.time[k] = -1;
+    const pairs = this.bodyPairs;
+    pairs.count = 0;
     for (let i = 0; i < bots.length; i++) {
       const A = bots[i];
       if (A.out) continue;
@@ -445,6 +514,16 @@ export class World {
         const met = Math.max(0, sweptPointSphere(relStart, relEnd, minD));
         rec.time[i * nb + j] = met;
         rec.time[j * nb + i] = met;
+        const pair =
+          pairs.list[pairs.count] ??
+          (pairs.list[pairs.count] = { a: A, b: B, n: new Vector3(), point: new Vector3(), met: 0 });
+        pairs.count++;
+        pair.a = A;
+        pair.b = B;
+        pair.n.copy(n);
+        // Halfway through the overlap: the same point whichever bot has the lower id.
+        pair.point.copy(A.pos).addScaledVector(n, profileOf(A).radius - (minD - d) / 2);
+        pair.met = met;
         const push = (minD - d) / wS;
         A.pos.addScaledVector(n, -push * wA);
         B.pos.addScaledVector(n, push * wB);

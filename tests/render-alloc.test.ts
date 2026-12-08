@@ -1,6 +1,6 @@
 import { Scene, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Sandbox } from '../src/game/sandbox';
+import { DUMMY_BEHAVIORS, Sandbox } from '../src/game/sandbox';
 import { BotViews } from '../src/render/botViews';
 import { CameraRig } from '../src/render/cameraRig';
 import { Fx } from '../src/render/fx';
@@ -103,7 +103,7 @@ function fight() {
     views.update(0.5, dt);
     fx.update(dt);
     rig.update(dt, w, 0, views.renderPosOf(0));
-    hud.update(dt, w, 0, rig.camera, null, 1, views.renderPosOf);
+    hud.update(dt, w, 0, rig.camera, 1, views.renderPosOf);
   };
   return { w, views, fx, rig, hud, events, frame };
 }
@@ -126,13 +126,19 @@ describe('render hot paths (render-per-frame-allocations)', () => {
     })).toEqual(none);
   });
 
-  it('the parry-practice dummy allocates nothing per tick', () => {
-    const s = new Sandbox();
-    s.behavior = 'parry';
-    s.beforeStep();
-    expect(count(() => {
-      for (let i = 0; i < 240; i++) s.beforeStep();
-    }).vectors).toBe(0);
+  it('the sparring dummies (every behaviour) allocate nothing per tick', () => {
+    for (const behavior of DUMMY_BEHAVIORS) {
+      const s = new Sandbox();
+      s.behavior = behavior;
+      s.beforeStep();
+      // Ticks through a few boost cycles; only the dummy driving is counted (the sim has its own budget).
+      let vectors = 0;
+      for (let i = 0; i < 720; i++) {
+        vectors += count(() => s.beforeStep()).vectors;
+        s.world.step(s.intents);
+      }
+      expect(vectors, behavior).toBe(0);
+    }
   });
 
   it('a frame with wrapped cables (an arc round a pillar, a bend over a box edge) allocates nothing', () => {

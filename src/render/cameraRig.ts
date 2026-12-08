@@ -32,7 +32,9 @@ export const CAMERA_DEFAULTS: Readonly<CameraTuning> = Object.freeze({ fovMin: 7
  * Dual-mode dynamic camera (Overview §2): third-person follow whose FOV
  * widens from 75° at rest to 105° at 100 mph, plus a soft target lock (R3)
  * that keeps a rival framed without taking away manual aim. Shake is pushed
- * along the strike vector by hit events.
+ * along the strike vector by hit events. Boost and hit kicks punch the FOV
+ * wider but never past fovMax (spec: 75–105°), so near top speed they have
+ * little headroom left.
  */
 export class CameraRig implements CameraTuning {
   readonly camera: PerspectiveCamera;
@@ -205,7 +207,7 @@ export class CameraRig implements CameraTuning {
     // Fast response so a boost widens the view and a brake snaps it back (weight, not float).
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-FOV_RESPONSE * dt));
     this.fovKick = Math.max(0, this.fovKick - dt * 40);
-    const f = this.fov + this.fovKick;
+    const f = Math.min(this.fovMax, this.fov + this.fovKick);
     if (Math.abs(this.camera.fov - f) > 0.01) {
       this.camera.fov = f;
       this.camera.updateProjectionMatrix();

@@ -1,12 +1,11 @@
 import { Vector3, type PerspectiveCamera } from 'three';
-import { CONTROL_HINTS } from '../input/bindings';
-import { ARCHETYPES } from '../sim/archetypes';
-import type { Bot } from '../sim/bot';
-import { defenseAction } from '../sim/combat';
+import { CONTROL_HINTS, STICKY_KEYS_HINT } from '../input/bindings';
+import { profileOf, type Bot } from '../sim/bot';
 import { NO_BOT, toMph } from '../sim/constants';
 import type { SimEvent } from '../sim/events';
-import type { GrappleTarget, GrappleTargetKind } from '../sim/grapple';
+import { canQuickBoost } from '../sim/movement';
 import type { World } from '../sim/world';
+import { heatBand, HEAT_BAND_COLOR, type HeatBand } from './heatBands';
 
 /**
  * A HUD element that remembers what it last wrote and skips writes that would
@@ -119,41 +118,36 @@ interface Callout {
   life: number;
 }
 
-// Class strings by state, so the per-frame path picks one instead of building it.
-const CUES = ['', ' cooling', ' queued'];
-const RETICLE: Record<GrappleTargetKind | 'none', string[]> = {
-  none: CUES.map((c) => `reticle${c}`),
-  bot: CUES.map((c) => `reticle on bot${c}`),
-  anchor: CUES.map((c) => `reticle on anchor${c}`),
-  surface: CUES.map((c) => `reticle on surface${c}`),
+/** Heat bar colours by band (CSS), so the per-frame path picks one instead of building it. */
+const HEAT_CSS: Record<HeatBand, string> = {
+  cool: css(HEAT_BAND_COLOR.cool),
+  warm: css(HEAT_BAND_COLOR.warm),
+  hot: css(HEAT_BAND_COLOR.hot),
+  stalled: css(HEAT_BAND_COLOR.hot),
 };
-const SNAP: Record<GrappleTargetKind, string> = { bot: 'snap bot', anchor: 'snap anchor', surface: 'snap surface' };
 
 const instColor = (i: number) => (i >= 150 ? '#ff2a2a' : i >= 100 ? '#ff5a1f' : i >= 50 ? '#ffb000' : '#f2f4f8');
 const labelColor = (i: number) => (i >= 150 ? '#ff2a2a' : i >= 100 ? '#ff5a1f' : i >= 50 ? '#ffb000' : '#f2f4f8');
 
 /**
- * Minimal diegetic-leaning HUD (Overview §8): Instability % in a corner, heat
- * bar, speed, magnetic reticle, cooldown chips, hit callouts and off-screen
- * threat chevrons for rivals diving in above 60 mph. Plain DOM: cheap, crisp
- * at any resolution, no font downloads. Every per-frame write goes through
- * El, so only values that changed reach the DOM.
+ * Minimal diegetic-leaning HUD (Overview §8): Instability % in a corner, heat bar (cyan, amber from 50 %,
+ * flickering red from 85 %, an alarm while stalled), speed, the quick-boost chip, an aim reticle, hit
+ * callouts and off-screen threat chevrons for rivals diving in above 60 mph. Plain DOM: cheap, crisp at
+ * any resolution, no font downloads. Every per-frame write goes through El, so only values that changed
+ * reach the DOM.
  */
 export class Hud {
   private root: HTMLElement;
   private inst: El;
   private instStage: El;
   private heatFill: El;
+  /** Tick on the heat bar at 100 − boostHeat: past it, the next quick-boost stalls the thrusters. */
+  private heatNotch: El;
   private heatLabel: El;
   private speed: El;
   private speedTag: El;
-  /** LB: parry, or EMP while an enemy cable is on you (one button, one chip). */
-  private defence: El;
-  private dodge: El;
-  private winch: El;
-  private counter: El;
-  private reticle: El;
-  private snap: El;
+  /** Shift / F: the quick-boost, with its readiness (red STALL when the next one would overheat). */
+  private boost: El;
   private feed: HTMLElement;
   private arenaTag: El;
   private help: HTMLElement;
@@ -174,35 +168,30 @@ export class Hud {
     this.instStage = El.create('div', 'hud-inst-stage', status);
     const heat = el('div', 'hud-heat', status);
     this.heatLabel = El.create('div', 'hud-heat-label', heat);
-    this.heatFill = El.create('div', 'hud-heat-fill', el('div', 'hud-heat-bar', heat));
+    const heatBar = el('div', 'hud-heat-bar', heat);
+    this.heatFill = El.create('div', 'hud-heat-fill', heatBar);
+    this.heatNotch = El.create('div', 'hud-heat-notch', heatBar);
     const chipRow = el('div', 'hud-chips', status);
-    this.defence = El.create('div', 'chip', chipRow, 'PARRY');
-    this.dodge = El.create('div', 'chip', chipRow, 'DODGE');
-    this.winch = El.create('div', 'chip', chipRow, 'WINCH');
-    this.counter = El.create('div', 'chip ready', chipRow, 'COUNTER-GRAPPLE!');
-    this.counter.show(false);
+    this.boost = El.create('div', 'chip ready', chipRow, 'BOOST');
 
     const spd = el('div', 'hud-speed', this.root);
     this.speed = El.create('div', 'hud-speed-num', spd);
     el('div', 'hud-speed-unit', spd, 'MPH');
     this.speedTag = El.create('div', 'hud-speed-tag', spd);
 
-    this.reticle = El.create('div', 'reticle', this.root);
-    // The diamond's 45° turn is the stylesheet's `rotate`, so its position must
-    // go in `translate`: an inline transform would be turned with it.
-    this.snap = El.create('div', 'snap', this.root, undefined, 'translate');
-    this.snap.show(false);
+    El.create('div', 'reticle', this.root);
     this.lockMark = El.create('div', 'lockmark', this.root);
     this.lockMark.show(false);
     this.feed = el('div', 'feed', this.root);
-    this.arenaTag = El.create('div', 'hud-arena', this.root, 'ORBITAL SCRAPYARD');
+    this.arenaTag = El.create('div', 'hud-arena', this.root, 'THRUSTER TOYBOX');
 
     this.help = el('div', 'help', this.root);
     const rows = CONTROL_HINTS.map((h) => `<tr><td>${h.action}</td><td>${h.kbm}</td><td>${h.pad}</td></tr>`).join('');
     this.help.innerHTML = `<h2>Scrap-Velo · Titan Swing</h2>
-      <p>Momentum is damage. Grapple-swing, release to slingshot, hit at 80+ mph.</p>
+      <p>Momentum is damage. Thrust, quick-boost and ram rivals at 80+ mph. Fly through coolant to vent your Heat.</p>
       <table><tr><th>Action</th><th>Mouse &amp; keyboard</th><th>Controller</th></tr>${rows}</table>
-      <p class="dim">H help · \` tuning panel · R reset · 1/2/3 chassis · M switch arena · Esc release mouse</p>`;
+      <p class="dim">H help · \` tuning panel &amp; assembler · R reset · 1–5 builds · M switch arena · Esc release mouse</p>
+      <p class="dim">${STICKY_KEYS_HINT}</p>`;
   }
 
   setArenaName(name: string): void {
@@ -214,7 +203,7 @@ export class Hud {
   }
 
   handle(e: SimEvent, world: World, playerId: number): void {
-    const name = (id: number) => (id === playerId ? 'YOU' : ARCHETYPES[world.bots[id].archetype].displayName.toUpperCase());
+    const name = (id: number) => (id === playerId ? 'YOU' : profileOf(world.bots[id]).displayName.toUpperCase());
     switch (e.type) {
       case 'hit':
         this.callout(e.point, `${Math.round(e.speedMph)} MPH  +${Math.round(e.instabilityGain)}%`, e.speedMph >= 80 ? 'big' : e.speedMph < 15 ? 'small' : '');
@@ -237,6 +226,9 @@ export class Hud {
       case 'overheat':
         if (e.bot === playerId) this.pushFeed('OVERHEAT: thrusters stalled');
         break;
+      case 'coolantVent':
+        if (e.bot === playerId) this.callout(world.bots[e.bot].pos, 'HEAT VENTED', 'cool');
+        break;
       default:
         break;
     }
@@ -254,7 +246,7 @@ export class Hud {
     while (this.feed.children.length > 5) this.feed.firstChild?.remove();
   }
 
-  update(dt: number, world: World, playerId: number, camera: PerspectiveCamera, target: GrappleTarget | null, lockTarget: number, renderPos: (id: number) => Vector3): void {
+  update(dt: number, world: World, playerId: number, camera: PerspectiveCamera, lockTarget: number, renderPos: (id: number) => Vector3): void {
     const bot = world.bots[playerId];
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -266,31 +258,22 @@ export class Hud {
     this.instStage.text(inst >= 150 ? 'CRITICAL · ONE HIT FROM RING-OUT' : inst >= 100 ? 'CORE EXPOSED' : inst >= 50 ? 'ARMOR SHEARED' : 'CHASSIS STABLE');
 
     const heat = bot.heat;
-    this.heatFill.styleNum('width', heat, 1, '%');
-    this.heatFill.style('background', bot.overheat > 0 ? '#ff2a2a' : heat < 60 ? '#00e5ff' : heat < 85 ? '#ffb000' : '#ff2a2a');
-    if (bot.overheat > 0) this.heatLabel.num(bot.overheat, 1, 'OVERHEAT ', 's');
+    const band = heatBand(heat, bot.overheat);
+    this.heatFill.styleNum('width', band === 'stalled' ? 100 : heat, 1, '%');
+    this.heatFill.style('background', HEAT_CSS[band]);
+    this.heatFill.toggle('flicker', band === 'hot' || band === 'stalled');
+    if (band === 'stalled') this.heatLabel.num(bot.overheat, 1, 'OVERHEAT ', 's');
     else this.heatLabel.num(heat, 0, 'HEAT ', '%');
-    this.heatLabel.toggle('flash', bot.overheat > 0 || heat > 85);
+    this.heatLabel.toggle('flash', band === 'hot' || band === 'stalled');
+    const boostHeat = world.tuning.movement.boostHeat;
+    this.heatNotch.styleNum('left', Math.max(0, Math.min(100, 100 - boostHeat)), 1, '%');
 
     const mph = toMph(bot.vel.length());
     this.speed.num(mph, 0);
     this.speed.toggle('fast', mph >= 80);
-    this.speedTag.text(
-      bot.rail.id >= 0 ? 'RAIL GRIND' : bot.grapple.slingshot > 0 ? 'SLINGSHOT' : bot.grapple.phase === 'latched' ? 'TETHERED' : bot.inForge ? 'FORGE BOOST' : '',
-    );
+    this.speedTag.text(bot.boostTime > 0 ? 'QUICK-BOOST' : bot.rail.id >= 0 ? 'RAIL GRIND' : bot.inForge ? 'FORGE BOOST' : '');
 
-    this.updateChips(world, bot);
-
-    // Magnetic reticle, dimmed while the grapple cannot fire yet. A press in
-    // the cooldown is kept and fires when it ends (grapple.queued).
-    const g = bot.grapple;
-    const cue = g.winchStun > 0 || g.cooldown > 0 ? (g.queued ? 2 : 1) : 0;
-    this.reticle.className(RETICLE[target ? target.kind : 'none'][cue]);
-    if (target && this.project(target.kind === 'bot' ? renderPos(target.bot) : target.point, camera, w, h)) {
-      this.snap.className(SNAP[target.kind]);
-      this.snap.moveTo(this.px, this.py);
-      this.snap.show(true);
-    } else this.snap.show(false);
+    this.updateBoostChip(bot, boostHeat);
 
     if (lockTarget !== NO_BOT && !world.bots[lockTarget].out && this.project(renderPos(lockTarget), camera, w, h)) {
       this.lockMark.moveTo(this.px, this.py);
@@ -310,7 +293,7 @@ export class Hud {
         const label = this.labels[li] ?? (this.labels[li] = this.makeLabel());
         label.root.moveTo(this.px, this.py);
         label.root.show(true);
-        label.name.text(ARCHETYPES[o.archetype].displayName);
+        label.name.text(profileOf(o).displayName);
         const oi = Math.round(o.instability);
         label.pct.num(oi, 0, '', '%');
         label.pct.style('color', labelColor(oi));
@@ -349,31 +332,20 @@ export class Hud {
   }
 
   /**
-   * LB is one button: an EMP while an enemy cable is on you and the EMP is
-   * ready, otherwise a parry (combat.pressDefense, decision S1.11). The chip
-   * shows whichever it is now, with that move's own readiness.
+   * Shift / F: lit exactly when a quick-boost would fire now (the sim's own rule, canQuickBoost), dotted while
+   * one is in its boost window, and grey, counting down, through a cooldown that outlasts the window (with
+   * retuned values). Outside the window, while the next boost's flat `boostHeat` would reach 100 % it turns
+   * red and pulses STALL instead: that boost still fires, then stalls the thrusters for the full overheat.
    */
-  private updateChips(world: World, bot: Bot): void {
-    const d = this.defence;
-    if (defenseAction(world, bot) === 'emp') {
-      d.text('EMP');
-      d.className('chip emp ready');
-    } else if (bot.parryTimer > 0) {
-      d.text('PARRY ●');
-      d.className('chip ready');
-    } else if (bot.parryCooldown > 0) {
-      d.num(bot.parryCooldown, 1, 'PARRY ');
-      d.className('chip');
-    } else {
-      d.text('PARRY');
-      d.className('chip ready');
-    }
-    this.dodge.className(bot.dodgeCooldown <= 0 && bot.overheat <= 0 ? 'chip ready' : 'chip');
-    const stun = bot.grapple.winchStun;
-    if (stun > 0) this.winch.num(stun, 1, 'WINCH STUN ');
-    else this.winch.text('WINCH');
-    this.winch.className(stun > 0 ? 'chip' : 'chip ready');
-    this.counter.show(bot.counterTimer > 0);
+  private updateBoostChip(bot: Bot, boostHeat: number): void {
+    const b = this.boost;
+    const ready = canQuickBoost(bot);
+    const stalls = bot.boostTime <= 0 && bot.overheat <= 0 && bot.heat + boostHeat >= 100;
+    if (bot.boostTime > 0) b.text('BOOST ●');
+    else if (stalls) b.text('STALL');
+    else if (!ready && bot.boostCooldown > 0 && bot.hitstun <= 0 && bot.overheat <= 0) b.num(bot.boostCooldown, 1, 'BOOST ');
+    else b.text('BOOST');
+    b.className(stalls ? 'chip stall' : ready ? 'chip ready' : 'chip');
   }
 
   private makeLabel(): Label {
@@ -394,6 +366,10 @@ export class Hud {
     const local = this.v.copy(p).applyMatrix4(camera.matrixWorldInverse);
     return Math.atan2(-local.y, local.x);
   }
+}
+
+function css(hex: number): string {
+  return `#${hex.toString(16).padStart(6, '0')}`;
 }
 
 function el(tag: string, cls: string, parent: HTMLElement, text?: string): HTMLElement {

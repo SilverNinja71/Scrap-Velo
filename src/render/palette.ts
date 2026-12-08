@@ -2,16 +2,16 @@ import type { ArchetypeId } from '../sim/archetypes';
 import { RIM_AMBER, RIM_CYAN } from './materials';
 
 /**
- * Canonical Scrap-Velo high-contrast identity (Overview §8, Section 3.1, visual-direction spec §4):
- * safety orange, cobalt and stark white over a gunmetal frame, against desaturated industrial steel,
- * so bots separate at once from the cool slate arena and sky.
+ * Canonical Scrap-Velo high-contrast identity (Overview §8, Build Prompt Matte-vs-Metal PBR): Safety Orange
+ * #FF5E1A, Cobalt #1E6BFF, Stark White #F4F6F8 and Charcoal #1E2229 paint over a #3A414C metal frame, against
+ * desaturated industrial steel, so bots separate at once from the cool slate arena and sky.
  */
 export const PALETTE = {
-  safetyOrange: 0xff5a1f,
-  cobalt: 0x1b6ef3,
-  starkWhite: 0xf2f4f8,
-  gunmetal: 0x2b313b,
-  charcoal: 0x242830,
+  safetyOrange: 0xff5e1a,
+  cobalt: 0x1e6bff,
+  starkWhite: 0xf4f6f8,
+  gunmetal: 0x3a414c,
+  charcoal: 0x1e2229,
   steel: 0x5c6472,
   steelDark: 0x3a414c,
   visor: 0x00e5ff,
@@ -19,9 +19,9 @@ export const PALETTE = {
   heatWarm: 0xffb000,
   heatHot: 0xff2a2a,
   coolant: 0x00e5ff,
-  forge: 0xff5a1f,
-  rail: 0x1b6ef3,
-  barrier: 0xff5a1f,
+  forge: 0xff5e1a,
+  rail: 0x1e6bff,
+  barrier: 0xff5e1a,
 };
 
 /**

@@ -68,6 +68,37 @@ describe('rail dodge (rail-dodge-discarded)', () => {
   });
 });
 
+describe('quick-boost off a rail (rail-boost-buffer)', () => {
+  const boostTicks = (events: ReturnType<typeof run>) => events.filter((e) => e.type === 'jet' && e.kind === 'boost');
+
+  it('a press in the last boostBuffer of the cooldown is buffered on the rail: the bot leaves it as the cooldown ends', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    mountRail(w);
+    const m = w.tuning.movement;
+    bot.boostCooldown = m.boostBuffer - 0.05; // a press made 0.05 s inside the buffer
+    const left = Math.ceil(bot.boostCooldown * TICK_RATE);
+    const first = run(w, 1, (_t, i) => (i[0].boost = true));
+    expect(boostTicks(first)).toHaveLength(0);
+    expect(bot.rail.id).toBe(0); // still grinding while the cooldown runs
+    expect(bot.boostQueue).toBeGreaterThan(0);
+    const after = run(w, left + 2);
+    expect(boostTicks(after)).toHaveLength(1);
+    expect(ofType(after, 'railEnd')).toHaveLength(1);
+    expect(bot.rail.id).toBe(-1);
+  });
+
+  it('a press earlier in the cooldown is dropped, as off a rail: the bot keeps grinding', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    mountRail(w);
+    bot.boostCooldown = w.tuning.movement.boostBuffer + 0.1;
+    const events = run(w, Math.ceil(bot.boostCooldown * TICK_RATE) + 20, (t, i) => (i[0].boost = t === 0));
+    expect(boostTicks(events)).toHaveLength(0);
+    expect(bot.rail.id).toBe(0);
+  });
+});
+
 describe('rail jump and dodge on the same tick', () => {
   const jumpDodge = (heat: number) => {
     const w = makeWorld(['strider']);
