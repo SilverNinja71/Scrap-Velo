@@ -52,8 +52,17 @@ const NEUTRAL = neutralIntent();
 const bodyNormal = new Vector3();
 const relStart = new Vector3();
 const relEnd = new Vector3();
-/** The highest edge above a bot's lowest point that it steps up onto rather than bounces off (m; collideArena). */
+/**
+ * Step height (m; collideArena): an edge at most this high above a bot's lowest point, plus STEP_TOL, can be stepped
+ * up onto rather than pushing the bot out along its normal.
+ */
 const STEP_UP = 0.25;
+/**
+ * Slack on STEP_UP (m). When an edge is checked, the lowest point of a bot on the floor can be just below the floor:
+ * by float rounding after the floor's push, or by one tick's fall (1.5 mm at the default 22 m/s² gravity) if the
+ * edge's collider comes before the floor's. Without it, an edge exactly STEP_UP high can throw the bot instead.
+ */
+const STEP_TOL = 0.002;
 
 /**
  * Bit per tap button for the hit-stop input buffer (Bot.frozenHeld / frozenPresses) and for the tap
@@ -384,10 +393,10 @@ export class World {
   /**
    * Pushes the bot out of the arena and sets `grounded`. Colliders are yaw-rotated boxes and upright cylinders,
    * so every face is flat or vertical, and a contact normal between the two is always an edge or a corner. A
-   * walkable one (normal.y > 0.6) at most STEP_UP above the bot's lowest point that the bot is moving into is a
-   * step: the bot is lifted straight up onto it and keeps its speed. (Pushed out along the edge normal instead,
-   * a 6 cm plate seam would turn about 30 % of the run speed into a hop.) Contacts found together push only the
-   * depth that earlier pushes have not already cleared, so two overlapping coplanar plates do not push twice.
+   * walkable one (normal.y > 0.6) at most STEP_UP + STEP_TOL above the bot's lowest point that the bot is moving
+   * into is a step: the bot is lifted straight up onto it and keeps its speed. (Pushed out along the edge normal
+   * instead, a 6 cm plate seam would turn about 30 % of the run speed into a hop.) Contacts found together push only
+   * the depth that earlier pushes have not already cleared, so two overlapping coplanar plates do not push twice.
    */
   private collideArena(bot: Bot): void {
     const a = this.tuning.arena;
@@ -424,7 +433,7 @@ export class World {
           dropPivotsOnCollider(this, collider.id);
           continue;
         }
-        if (nrm.y > 0.6 && nrm.y < 0.999 && contact.point.y - (bot.pos.y - r) <= STEP_UP && bot.vel.x * nrm.x + bot.vel.z * nrm.z < 0) {
+        if (nrm.y > 0.6 && nrm.y < 0.999 && contact.point.y - (bot.pos.y - r) <= STEP_UP + STEP_TOL && bot.vel.x * nrm.x + bot.vel.z * nrm.z < 0) {
           const dx = bot.pos.x - contact.point.x;
           const dz = bot.pos.z - contact.point.z;
           const lift = contact.point.y + Math.sqrt(Math.max(0, r * r - dx * dx - dz * dz)) - bot.pos.y;

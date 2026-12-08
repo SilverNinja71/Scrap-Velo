@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { thrusterToybox } from '../src/arenas/thrusterToybox';
-import { presetById } from '../src/data/presets';
-import type { ArenaDef } from '../src/sim/arena';
-import { profileOf } from '../src/sim/bot';
+import { PRESETS, presetById, type LoadoutPreset } from '../src/data/presets';
+import type { ArenaDef, ColliderDef } from '../src/sim/arena';
+import { createBot, profileOf } from '../src/sim/bot';
 import { TICK_RATE } from '../src/sim/constants';
 import { defaultTuning } from '../src/sim/tuning';
 import { World } from '../src/sim/world';
@@ -42,67 +42,124 @@ describe('arena contacts (World.collideArena)', () => {
   });
 
   /**
-   * A Strider runs, stick held, from 12 m/s at a ledge `h` high whose face is 4 m ahead (z = -8) on a flat floor
-   * (top y = 0). Returns its radius, the tick it touched the ledge's edge or face, the first tick it stood on top
-   * (centre a radius above the top, past the face), its largest one-tick rise, and its speed just before the
-   * touch and two ticks after.
+   * A `preset` bot pushes, stick held, into a ledge `h` high whose face is at z = -8 on a flat floor (top y = 0):
+   * at a run (from 12 m/s, 4 m out, so at its top speed when it gets there) or, if `standing`, from a standstill
+   * touching the edge. The ledge's collider comes after the floor's unless `ledgeFirst`. Returns its radius, the
+   * tick it came within 1 cm of touching the ledge's edge or face, the first tick its centre was past the face and a
+   * radius above the top (less 2 cm), its largest one-tick rise, its highest centre, and its horizontal speed just
+   * before that touch, two ticks after, and at its lowest from the touch until that first tick over the top.
+   * In the Toybox a bot on the ground runs into no ledge but the 6 cm plate seams: its tiers are 12–14 m apart.
    */
-  function ledgeRun(h: number, ticks: number) {
+  function ledgeRun(h: number, ticks: number, preset = 'strider', o: { standing?: boolean; ledgeFirst?: boolean } = {}) {
+    const floor: ColliderDef = { shape: 'box', center: [0, -1, 0], half: [40, 1, 40] };
+    const ledge: ColliderDef = { shape: 'box', center: [0, (h - 0.4) / 2, -12], half: [40, (h + 0.4) / 2, 4] }; // top y = h, face z = -8
     const arena: ArenaDef = {
       id: 'ledge', name: 'ledge', anchors: [], hazards: [], rails: [], center: [0, 0, 0], killY: -40, ceilingY: 200, blastRadius: 300,
       spawns: [{ pos: [0, 2, 0], yaw: 0 }],
-      colliders: [
-        { shape: 'box', center: [0, -1, 0], half: [40, 1, 40] },
-        { shape: 'box', center: [0, (h - 0.4) / 2, -12], half: [40, (h + 0.4) / 2, 4] }, // top y = h, face z = -8
-      ],
+      colliders: o.ledgeFirst ? [ledge, floor] : [floor, ledge],
     };
-    const w = oneBot(arena);
+    const w = oneBot(arena, preset);
     const b = w.bots[0];
     const r = profileOf(b).radius;
-    placeBot(w, 0, [0, r + 0.001, -4], [0, 0, -12]);
     // The edge (or, above the centre, the face) is touched this far in front of the centre.
     const reach = h < r ? Math.sqrt(r * r - (r - h) * (r - h)) : r;
+    if (o.standing) {
+      placeBot(w, 0, [0, r + 0.001, -8 + reach]);
+      run(w, TICK_RATE / 4); // settles, stick neutral
+    } else {
+      placeBot(w, 0, [0, r + 0.001, -4], [0, 0, -12]);
+    }
     let touch = -1;
     let onTop = -1;
     let rise = 0;
+    let top = b.pos.y;
     let before = 0;
     let after = 0;
+    let least = Infinity;
     for (let k = 0; k < ticks; k++) {
       const y0 = b.pos.y;
-      const v0 = -b.vel.z;
+      const v0 = Math.hypot(b.vel.x, b.vel.z);
       run(w, 1, (_t, i) => i[0].move.set(0, 0, -1));
+      const v = Math.hypot(b.vel.x, b.vel.z);
       rise = Math.max(rise, b.pos.y - y0);
+      top = Math.max(top, b.pos.y);
       if (touch < 0 && b.pos.z <= -8 + reach + 0.01) {
         touch = k;
         before = v0;
       }
-      if (touch >= 0 && k === touch + 2) after = Math.hypot(b.vel.x, b.vel.z);
+      if (touch >= 0 && k === touch + 2) after = v;
+      if (touch >= 0 && onTop < 0) least = Math.min(least, v);
       if (onTop < 0 && b.pos.z < -8 && b.pos.y > h + r - 0.02) onTop = k;
     }
-    return { r, touch, onTop, rise, before, after };
+    return { r, touch, onTop, rise, top, before, after, least };
   }
 
-  it('a step up is only a step: a ledge up to STEP_UP (25 cm) is stepped onto at once, at full speed', () => {
-    const s = ledgeRun(0.2, TICK_RATE);
-    expect(s.touch).toBeGreaterThanOrEqual(0);
-    expect(s.onTop - s.touch).toBeLessThanOrEqual(TICK_RATE / 20); // rides over the edge in 0.6 m (4 ticks)
-    expect(s.after).toBeGreaterThan(0.95 * s.before);
+  /** A preset's collision radius (m). */
+  const radiusOf = (p: LoadoutPreset) => profileOf(createBot(0, { name: p.name, loadout: p.loadout })).radius;
+
+  it('every preset steps onto a 20 or 25 cm ledge at once, at full speed, whether the ledge or the floor is listed first', () => {
+    for (const p of PRESETS) {
+      for (const h of [0.2, 0.25]) {
+        for (const ledgeFirst of [false, true]) {
+          const at = `${p.id}, ${h} m${ledgeFirst ? ', ledge listed first' : ''}`;
+          const s = ledgeRun(h, TICK_RATE, p.id, { ledgeFirst });
+          expect(s.touch, at).toBeGreaterThanOrEqual(0);
+          expect(s.onTop, at).toBeGreaterThan(s.touch);
+          expect(((s.onTop - s.touch) / TICK_RATE) * s.before, at).toBeLessThan(0.85); // rides over the edge in 0.53–0.75 m
+          expect(s.least, at).toBeGreaterThan(0.99 * s.before);
+          expect(s.top, at).toBeLessThan(h + s.r + 0.01); // not thrown: a 26 cm ledge throws a Strider 1.1 m over it
+        }
+      }
+    }
   });
 
-  it('a ledge higher than STEP_UP is no step; one above the bot\'s middle is a wall, a lower one is scrambled up', () => {
-    // Pushing into the edge of a ledge below its middle rides the bot up it, as a ball rolls up a kerb lower than
-    // its radius, losing most of its speed: a Strider (radius 1.05 m) drops from 16 m/s to about 1 and takes a
-    // quarter of a second on a 0.8 m ledge. The Toybox has no such ledges, only 6 cm plate seams and tiers 12 m up.
-    const low = ledgeRun(0.8, 2 * TICK_RATE);
-    expect(low.r).toBeGreaterThan(0.8);
-    expect(low.touch).toBeGreaterThanOrEqual(0);
-    expect(low.after, 'stopped by the edge').toBeLessThan(0.25 * low.before);
-    expect(low.onTop - low.touch, 'not lifted on at once').toBeGreaterThan(TICK_RATE / 8);
-    expect(low.onTop, 'scrambled up').toBeGreaterThan(0);
-    expect(low.rise).toBeLessThan(0.1);
-    const high = ledgeRun(1.25 * low.r, 2 * TICK_RATE);
-    expect(high.touch).toBeGreaterThanOrEqual(0);
-    expect(high.onTop, 'a wall').toBe(-1);
+  it('a 30 cm ledge throws a running bot up, and every preset keeps over 40 % of its speed', () => {
+    for (const p of PRESETS) {
+      const s = ledgeRun(0.3, TICK_RATE, p.id);
+      expect(s.touch, p.id).toBeGreaterThanOrEqual(0);
+      expect(s.top - s.r, p.id).toBeGreaterThan(0.8); // its centre rises 0.89 m (Anvil) to 1.94 m (Valkyrie)
+      expect(s.least, p.id).toBeGreaterThan(0.4 * s.before); // 48 % (Valkyrie) to 59 % (Anvil)
+      expect(s.onTop, p.id).toBeGreaterThan(s.touch);
+    }
+  });
+
+  it('at a run every preset climbs a ledge of 0.7 of its radius, losing most of its speed, and is stopped dead by one of 0.9', () => {
+    // Run in like this, a bot gets up ledges of up to 0.76 (Anvil) to 0.87 (Valkyrie) of its radius, give or take
+    // 0.02 with the run-up; higher ones stop it at the face, even below its middle.
+    for (const p of PRESETS) {
+      const r = radiusOf(p);
+      const climb = ledgeRun(0.7 * r, 2 * TICK_RATE, p.id);
+      expect(climb.touch, p.id).toBeGreaterThanOrEqual(0);
+      expect(climb.after, p.id).toBeLessThan(0.2 * climb.before); // 11–14 %
+      expect(climb.onTop, p.id).toBeGreaterThan(climb.touch);
+      for (const q of [0.9, 1.25]) {
+        const wall = ledgeRun(q * r, 2 * TICK_RATE, p.id);
+        expect(wall.touch, `${p.id} ${q} r`).toBeGreaterThanOrEqual(0);
+        expect(wall.after, `${p.id} ${q} r`).toBeLessThan(0.05 * wall.before); // at most 1.5 %
+        expect(wall.onTop, `${p.id} ${q} r`).toBe(-1);
+      }
+    }
+  });
+
+  it('from a standstill against the edge every preset climbs a ledge of 0.35 of its radius and is stopped by one of 0.65', () => {
+    // Touching the edge, a bot gets up ledges of up to 0.41 (Anvil) to 0.51 (Valkyrie) of its radius; standing 2 cm
+    // back, up to 0.44 to 0.58.
+    for (const p of PRESETS) {
+      const r = radiusOf(p);
+      expect(ledgeRun(0.35 * r, 2 * TICK_RATE, p.id, { standing: true }).onTop, p.id).toBeGreaterThanOrEqual(0);
+      expect(ledgeRun(0.65 * r, 2 * TICK_RATE, p.id, { standing: true }).onTop, p.id).toBe(-1);
+    }
+  });
+
+  it('a running Strider scrambles up a 0.8 m ledge in about a quarter of a second, losing over 90 % of its 16 m/s at the edge', () => {
+    const s = ledgeRun(0.8, 2 * TICK_RATE);
+    expect(s.r).toBeGreaterThan(0.8);
+    expect(s.touch).toBeGreaterThanOrEqual(0);
+    expect(s.before).toBeGreaterThan(15.9);
+    expect(s.after, 'stopped by the edge').toBeLessThan(0.1 * s.before); // 1.3 m/s
+    expect((s.onTop - s.touch) / TICK_RATE).toBeGreaterThan(0.2); // 0.267 s
+    expect((s.onTop - s.touch) / TICK_RATE).toBeLessThan(0.32);
+    expect(s.rise, 'no one-tick jump').toBeLessThan(0.1);
   });
 
   it('two overlapping coplanar plates push a landing bot out once: grounded on every tick after touchdown', () => {
