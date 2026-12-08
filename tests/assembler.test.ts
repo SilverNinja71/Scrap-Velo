@@ -155,11 +155,12 @@ describe('six-socket assembler (render/assembly)', () => {
     }
   });
 
-  it('every preset sheds armour at each Instability stage and has thruster ports with hidden plumes', () => {
+  it('every preset sheds armour at 50 % and 100 % Instability (150 % is arcs and smoke) and has thruster ports with hidden plumes', () => {
     for (const p of PRESETS) {
       const a = assembleBot(p.loadout, p.paint);
       expect(a.shear[0]).toHaveLength(0);
-      for (const s of [1, 2, 3]) expect(a.shear[s].length, `${p.id} stage ${s}`).toBeGreaterThan(0);
+      for (const s of [1, 2]) expect(a.shear[s].length, `${p.id} stage ${s}`).toBeGreaterThan(0);
+      expect(a.shear[3], `${p.id} stage 3`).toHaveLength(0);
       expect(a.plumes.length, p.id).toBeGreaterThanOrEqual(3);
       for (const pl of a.plumes) expect(pl.mesh.visible).toBe(false);
     }

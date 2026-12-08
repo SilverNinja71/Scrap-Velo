@@ -1,24 +1,35 @@
 import { BufferGeometry, CylinderGeometry, Euler, IcosahedronGeometry, Matrix4, Quaternion, TorusGeometry, Vector3 } from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ShapeSpec, V3 } from '../../data/partShapes';
 import { chamferBox } from '../materials';
 
 /**
  * Low-poly builders for the part recipes (data/partShapes.ts). Every shape comes out non-indexed with
- * flat normals and only `position` and `normal` (bots use no textures), so any set of shapes merges into
- * one geometry per finish. Flat normals give every facet its own specular streak, like the chamfered
- * blocks: the stylized, machined look of the visual direction.
+ * only `position` and `normal` (bots use no textures), so any set of shapes merges into one geometry per
+ * finish. Blocks, wedges and slats keep flat normals, so every facet has its own specular streak like
+ * the chamfered blocks: the stylized, machined look of the visual direction. Round shapes (tubes, rings,
+ * balls, barrels) get creased normals instead: their sides shade smooth while caps and the rings'
+ * diamond edges stay crisp, so they read as round at the same triangle count.
  *
  * Intermediate pieces are never rendered, so they hold no GPU buffers: they are left to the garbage
  * collector rather than dispose()d (only what a BotView shows is its to free).
  */
 const DEG = Math.PI / 180;
+/**
+ * Faces meeting at less than this share a smoothed normal: the sides of a 5-sided or finer tube (72° or
+ * less apart) and an icosahedron's facets (about 42°), but not the 90° edges of caps and ring diamonds.
+ */
+const CREASE = 75 * DEG;
 
-/** Keeps only position and normal, non-indexed, flat-shaded (a copy when `g` is indexed). */
-function normalize(g: BufferGeometry): BufferGeometry {
+/**
+ * Keeps only position and normal, non-indexed (a copy when `g` is indexed): flat-shaded, or with `smooth`
+ * creased normals (see CREASE).
+ */
+function normalize(g: BufferGeometry, smooth = false): BufferGeometry {
   const out = g.index ? g.toNonIndexed() : g;
   for (const name of Object.keys(out.attributes)) if (name !== 'position') out.deleteAttribute(name);
+  if (smooth) return toCreasedNormals(out, CREASE);
   out.computeVertexNormals();
   return out;
 }
@@ -67,16 +78,16 @@ export function shapeGeometry(s: ShapeSpec): BufferGeometry {
       return normalize(wedgeHull(a, b, c, tx, ty));
     }
     case 'tube':
-      return normalize(new CylinderGeometry(a * tScalar, a, b, s.n ?? 8, 1, false));
+      return normalize(new CylinderGeometry(a * tScalar, a, b, s.n ?? 8, 1, false), true);
     case 'ring':
-      return normalize(new TorusGeometry(a, b, 4, s.n ?? 12));
+      return normalize(new TorusGeometry(a, b, 4, s.n ?? 12), true);
     case 'ball':
-      return normalize(new IcosahedronGeometry(a, s.n ?? 0));
+      return normalize(new IcosahedronGeometry(a, s.n ?? 0), true);
     case 'barrels': {
       const n = s.n ?? 6;
       const parts: BufferGeometry[] = [];
       for (let i = 0; i < n; i++) {
-        const g = normalize(new CylinderGeometry(a, a, b, 6, 1, false));
+        const g = normalize(new CylinderGeometry(a, a, b, 6, 1, false), true);
         const ang = (i / n) * Math.PI * 2;
         g.translate(Math.cos(ang) * c, 0, Math.sin(ang) * c);
         parts.push(g);

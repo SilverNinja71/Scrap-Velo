@@ -97,7 +97,7 @@ export interface BotAssembly {
   materials: BotMaterials;
   plumes: Plume[];
   spinners: Spinner[];
-  /** shear[s]: meshes hidden from Instability stage s on (1 = 50 %, 2 = 100 %, 3 = 150 %); shear[0] is empty. */
+  /** shear[s]: meshes hidden from Instability stage s on (1 = 50 %, 2 = 100 %); 150 % sheds nothing, so shear[0] and shear[3] are empty. */
   shear: Mesh[][];
   /** Triangles in every mesh of the bot (plumes included). */
   triangles: number;

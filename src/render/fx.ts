@@ -189,9 +189,12 @@ export class Fx {
     if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
   }
 
-  /** Called by BotView when a chassis crosses 50%, 100%, or 150%+ Instability. */
+  /**
+   * Called by BotView when a chassis crosses 50%, 100%, or 150%+ Instability. Plates shear at 50 and 100 %
+   * (hull debris and warm sparks); 150 % sheds nothing (Game Feel spec: warning arcs), so it bursts hot sparks only.
+   */
   armorDebrisBurst(at: Vector3, dir: Vector3, hullColorHex: number, stage: 1 | 2 | 3): void {
-    const plateCount = stage === 3 ? 5 : 3;
+    const plateCount = stage === 3 ? 0 : 3;
     this.debrisBurst(at, dir, plateCount, hullColorHex);
     this.burst(at, dir, 22 + stage * 12, 12 + stage * 3, stage === 3 ? PALETTE.heatHot : PALETTE.heatWarm, 0.8);
   }

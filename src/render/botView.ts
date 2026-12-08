@@ -26,12 +26,12 @@ import { heatBand, heatFlicker, HEAT_BAND_COLOR } from './heatBands';
 import { GLOW_LUM, metal, toLuminance } from './materials';
 
 /**
- * Callback fired (allocation-free) whenever a bot crosses an Instability armor-shear
- * stage (50%, 100%, 150%), letting `Fx` burst colored plate debris from the bot.
+ * Callback fired (allocation-free) whenever a bot crosses an Instability damage stage (50%, 100%, 150%),
+ * letting `Fx` burst hull-coloured plate debris as plates shear (50, 100 %), or hot sparks at 150 %.
  */
 export type PlateShearHook = (pos: Vector3, dir: Vector3, colorHex: number, stage: 1 | 2 | 3) => void;
 
-/** Modular damage stage (Overview §3): plates shear at 50 / 100 / 150 % Instability. */
+/** Modular damage stage (Game Feel spec): pauldrons shear at 50 %, the core shows at 100 %, warning arcs from 150 %. */
 function damageStage(instability: number): 0 | 1 | 2 | 3 {
   return instability >= 150 ? 3 : instability >= 100 ? 2 : instability >= 50 ? 1 : 0;
 }
@@ -44,7 +44,7 @@ export function presetFor(bot: Bot): LoadoutPreset {
 /**
  * A bot as the 6-socket assembler builds it (render/assembly) from its loadout and paint, with banking and
  * pitch springs, heat-coloured thruster plumes (cyan, amber from 50 %, flickering red from 85 %, dark while
- * stalled), expressive visor states and 50 / 100 / 150 % plate shear, all at zero per-frame allocations.
+ * stalled), expressive visor states and 50 / 100 % plate shear, all at zero per-frame allocations.
  * Emissive finishes keep their bloom role (GLOW_LUM): visor and nozzles bloom, accents and plumes never do,
  * and the reactor blooms only once the core shows. Hit-stop freezes the whole view (springs, spinners,
  * flicker and pulse clocks) and shakes it a few centimetres along the hit instead.
@@ -228,7 +228,7 @@ export class BotView {
     this.lastVel.copy(bot.vel);
     this.body.rotation.set(this.tilt, bot.yaw, this.bank, 'YXZ');
 
-    // Modular damage stages: plates shear at 50 / 100 / 150 % Instability.
+    // Modular damage stages: plates shear at 50 and 100 % Instability (150 % only bursts sparks).
     const stage = damageStage(bot.instability);
     if (stage > this.lastDamageStage && this.onPlateShear) {
       shearDir.copy(bot.vel);
