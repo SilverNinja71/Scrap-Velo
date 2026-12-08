@@ -40,8 +40,13 @@ export interface BotMaterials {
   glow: MeshBasicMaterial;
   /** Trim in the paint's glow colour (light strips, shield rims, blade edges): an accent, it glows but never blooms. */
   accent: MeshBasicMaterial;
-  /** Plasma orange (reactors, furnaces, afterburners): an accent that never blooms until BotView lights the exposed core. */
+  /** Plasma orange trim (vents, afterburners, weapon tips): an accent, it glows but never blooms. */
   hot: MeshBasicMaterial;
+  /**
+   * The core's reactor, plasma orange: an accent like `hot` until its chest plate shears at 100 % Instability,
+   * then BotView makes it bloom. Its own material so no other plasma trim blooms with it.
+   */
+  reactor: MeshBasicMaterial;
   /** Coolant cyan (pipes, coils, intake rings): an accent, it glows but never blooms. */
   cool: MeshBasicMaterial;
   /** Thruster throats, in the heat band colour at focal luminance (BotView). */
@@ -75,6 +80,7 @@ export function createBotMaterials(paint: PaintScheme): BotMaterials {
     glow: basic(paint.glow, GLOW_LUM.focal),
     accent: basic(paint.glow, GLOW_LUM.accent),
     hot: basic(HOT_COLOR, GLOW_LUM.accent),
+    reactor: basic(HOT_COLOR, GLOW_LUM.accent),
     cool: basic(COOL_COLOR, GLOW_LUM.accent),
     nozzle: basic(PALETTE.heatCool, GLOW_LUM.focal),
     plume,

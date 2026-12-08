@@ -46,7 +46,7 @@ export function presetFor(bot: Bot): LoadoutPreset {
  * pitch springs, heat-coloured thruster plumes (cyan, amber from 50 %, flickering red from 85 %, dark while
  * stalled), expressive visor states and 50 / 100 % plate shear, all at zero per-frame allocations.
  * Emissive finishes keep their bloom role (GLOW_LUM): visor and nozzles bloom, accents and plumes never do,
- * and the reactor blooms only once the core shows. Hit-stop freezes the whole view (springs, spinners,
+ * and the core's reactor blooms only once it shows. Hit-stop freezes the whole view (springs, spinners,
  * flicker and pulse clocks) and shakes it a few centimetres along the hit instead.
  * The mace and the grapple cable (unbound in Phase 1) are only drawn while in use.
  */
@@ -243,10 +243,10 @@ export class BotView {
       for (let i = 0; i < meshes.length; i++) meshes[i].visible = stage < s;
     }
     const mats = asm.materials;
-    // The reactor (plasma `hot` finish) is a decorative accent until the core shows (100 %): then it blooms,
-    // pulsing ±20 % about focal, and races at 150 %.
-    if (stage >= 2) toLuminance(mats.hot.color.copy(hotBase), GLOW_LUM.focal * (1 + 0.2 * Math.sin(this.time * (stage >= 3 ? 36 : 10))));
-    else toLuminance(mats.hot.color.copy(hotBase), GLOW_LUM.accent);
+    // The reactor (its own `reactor` finish, cores only) is a decorative accent until the core shows (100 %):
+    // then it blooms, pulsing ±20 % about focal, and races at 150 %. Plasma trim elsewhere (`hot`) never blooms.
+    if (stage >= 2) toLuminance(mats.reactor.color.copy(hotBase), GLOW_LUM.focal * (1 + 0.2 * Math.sin(this.time * (stage >= 3 ? 36 : 10))));
+    else toLuminance(mats.reactor.color.copy(hotBase), GLOW_LUM.accent);
 
     // Expressive visor states, each at its bloom role: hit-stun red at `hit` (the brightest thing on the bot),
     // overheat amber blinking at 8 Hz between 0.2 and focal (amber is also some paints' idle visor), parry

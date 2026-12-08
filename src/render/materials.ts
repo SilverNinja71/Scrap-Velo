@@ -116,7 +116,7 @@ export function glowLuminance(c: Color): number {
  *   focal   visors, nozzles in every heat band, an exposed reactor: clearly over the threshold
  *   hit     the hit-stun visor: the brightest thing on the bot for the length of the stun
  *   plume   additive exhaust cones: glow, never bloom on their own
- *   accent  decorative coolant and plasma trim, and a covered reactor: glow, never bloom
+ *   accent  decorative paint-glow, coolant and plasma trim, and a covered reactor: glow, never bloom
  */
 export const GLOW_LUM = { focal: 1.6, hit: 2.2, plume: 0.75, accent: 0.8 } as const;
 

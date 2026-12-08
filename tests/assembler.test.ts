@@ -304,11 +304,12 @@ describe('heat readout bands (render/heatBands.ts)', () => {
       const m = assembleBot(p.loadout, p.paint).materials;
       expect(glowLuminance(m.glow.color), p.id).toBeCloseTo(GLOW_LUM.focal, 6);
       expect(glowLuminance(m.nozzle.color), p.id).toBeCloseTo(GLOW_LUM.focal, 6);
-      for (const g of [m.accent, m.hot, m.cool, m.plume]) expect(glowLuminance(g.color), p.id).toBeLessThanOrEqual(0.9);
+      for (const g of [m.accent, m.hot, m.reactor, m.cool, m.plume]) expect(glowLuminance(g.color), p.id).toBeLessThanOrEqual(0.9);
       for (const [g, hex] of [
         [m.glow, p.paint.glow],
         [m.accent, p.paint.glow],
         [m.hot, HOT_COLOR],
+        [m.reactor, HOT_COLOR],
         [m.cool, COOL_COLOR],
         [m.nozzle, HEAT_BAND_COLOR.cool],
         [m.plume, HEAT_BAND_COLOR.cool],
@@ -318,9 +319,10 @@ describe('heat readout bands (render/heatBands.ts)', () => {
     }
   });
 
-  it('the glow (visor) finish is on heads only; paint-glow trim elsewhere is the non-blooming accent', () => {
+  it('the glow (visor) finish is on heads only and the reactor on cores only (every core has one); paint-glow trim elsewhere is the non-blooming accent', () => {
     for (const [id, recipe] of Object.entries(PART_SHAPES)) {
       if (recipe.shapes.some((sh) => sh.f === 'glow')) expect(id, id).toMatch(/^head_/);
+      expect(recipe.shapes.some((sh) => sh.f === 'reactor'), id).toBe(id.startsWith('core_'));
     }
     expect(Object.values(PART_SHAPES).some((r) => r.shapes.some((sh) => sh.f === 'accent'))).toBe(true);
   });
@@ -399,8 +401,8 @@ describe('heat readout bands (render/heatBands.ts)', () => {
     for (const inst of [0, 60]) {
       bot.instability = inst;
       update();
-      hueKept(m.hot.color, HOT_COLOR);
-      expect(glowLuminance(m.hot.color), `${inst}`).toBeCloseTo(GLOW_LUM.accent, 6);
+      hueKept(m.reactor.color, HOT_COLOR);
+      expect(glowLuminance(m.reactor.color), `${inst}`).toBeCloseTo(GLOW_LUM.accent, 6);
     }
     for (const inst of [100, 150]) {
       bot.instability = inst;
@@ -408,8 +410,9 @@ describe('heat readout bands (render/heatBands.ts)', () => {
       let hi = 0;
       for (let i = 0; i < TICK_RATE; i++) {
         update();
-        hueKept(m.hot.color, HOT_COLOR);
-        const l = glowLuminance(m.hot.color);
+        hueKept(m.reactor.color, HOT_COLOR);
+        expect(glowLuminance(m.hot.color), `${inst}`).toBeCloseTo(GLOW_LUM.accent, 6); // plasma trim stays trim
+        const l = glowLuminance(m.reactor.color);
         lo = Math.min(lo, l);
         hi = Math.max(hi, l);
       }
@@ -419,6 +422,39 @@ describe('heat readout bands (render/heatBands.ts)', () => {
       expect(hi - lo, `${inst}`).toBeGreaterThan(0.3 * GLOW_LUM.focal); // it pulses
     }
     view.dispose(scene);
+  });
+
+  it('only the visor, the nozzles and, from 100 %, the core\'s reactor bloom: plasma trim on other parts never does', () => {
+    for (const p of PRESETS) {
+      const w = makeWorld(['strider']);
+      w.setChassis(0, { name: p.name, loadout: p.loadout });
+      const bot = w.bots[0];
+      const scene = new Scene();
+      const view = new BotView(bot, null, null, p.paint);
+      view.addTo(scene);
+      const asm = view.assembly;
+      const m = asm.materials;
+      const all = meshesUnder(asm.root);
+      const reactors = all.filter((x) => x.material === m.reactor);
+      expect(reactors.length, p.id).toBeGreaterThan(0);
+      for (const x of reactors) expect(x.parent, `${p.id} ${x.name}`).toBe(asm.sockets.core);
+      for (const inst of [0, 60, 120, 160]) {
+        bot.instability = inst;
+        const allowed: Material[] = inst >= 100 ? [m.glow, m.nozzle, m.reactor] : [m.glow, m.nozzle];
+        let reactorBloomed = false;
+        for (let i = 0; i < TICK_RATE / 2; i++) {
+          view.update(bot, 1, 1 / TICK_RATE, () => null);
+          for (const x of all) {
+            const mat = x.material as Material & { color: Color };
+            if (!x.visible || mat instanceof MeshStandardMaterial || glowLuminance(mat.color) <= BLOOM.threshold) continue;
+            expect(allowed.includes(mat), `${p.id} at ${inst} %: ${x.name} blooms`).toBe(true);
+            if (mat === m.reactor) reactorBloomed = true;
+          }
+        }
+        expect(reactorBloomed, `${p.id} at ${inst} %`).toBe(inst >= 100);
+      }
+      view.dispose(scene);
+    }
   });
 
   it('hit-stop freezes the view (springs, spinners, plumes, glow clocks) and shakes it along the hit instead', () => {
@@ -446,7 +482,7 @@ describe('heat readout bands (render/heatBands.ts)', () => {
         body: view.body.rotation.toArray(),
         spin: asm.spinners.map((s) => s.mesh.quaternion.toArray()),
         plumes: asm.plumes.map((pl) => [pl.mesh.scale.toArray(), pl.mesh.visible]),
-        glow: [asm.materials.nozzle.color, asm.materials.plume.color, asm.materials.glow.color, asm.materials.hot.color].map((c) => c.toArray()),
+        glow: [asm.materials.nozzle.color, asm.materials.plume.color, asm.materials.glow.color, asm.materials.reactor.color].map((c) => c.toArray()),
       });
     // Frozen by a ram, its launch stored along +X.
     bot.hitstop = 0.06;

@@ -15,19 +15,20 @@ import type { SocketType } from './parts';
  * Finishes are the Matte-vs-Metal set: matte paint (primary, secondary), metal (frame, chrome, dark) and
  * emissive glow. `glow` is the visor (heads only): the paint scheme's glow colour, and with the thruster
  * nozzles the only finish that blooms at rest. `accent` is trim in that same colour (light strips, shield
- * rims, blade edges), `hot` plasma orange and `cool` coolant cyan: they glow but never bloom (the `hot`
- * reactor blooms once its chest plate shears). Thruster ports get a heat-coloured nozzle and plume. Budget: every combination of parts stays under 4,000
- * triangles (tests/assembler.test.ts).
+ * rims, blade edges), `hot` plasma orange and `cool` coolant cyan: they glow but never bloom. `reactor` is
+ * the core's plasma heart (cores only): trim like `hot` until its chest plate shears at 100 %, then the one
+ * part of the hull that blooms. Thruster ports get a heat-coloured nozzle and plume. Budget: every
+ * combination of parts stays under 4,000 triangles (tests/assembler.test.ts).
  *
  * Damage stages (Arena & Feel §2): at 50 % Instability the pauldron caps over the shoulder balls shear
- * (sh: 1); at 100 % the core's chest plate shears off a recessed reactor in the hot finish, and the leg
+ * (sh: 1); at 100 % the core's chest plate shears off a recessed reactor (the `reactor` finish), and the leg
  * guards go too (sh: 2); 150 %+ is warning arcs and smoke only, so no shape sheds then. `sh` only ever
  * marks a cover plate layered over structural shapes that stay, and every recipe stays in one piece at
  * every stage, still reaching the anchors it gives (tests/part-connectivity.test.ts).
  */
 export type V3 = readonly [number, number, number];
 export type ShapeKind = 'block' | 'wedge' | 'tube' | 'ring' | 'ball' | 'barrels' | 'slats';
-export type Finish = 'primary' | 'secondary' | 'frame' | 'chrome' | 'dark' | 'glow' | 'accent' | 'hot' | 'cool';
+export type Finish = 'primary' | 'secondary' | 'frame' | 'chrome' | 'dark' | 'glow' | 'accent' | 'hot' | 'cool' | 'reactor';
 export type SpinAxis = 'x' | 'y' | 'z';
 export type Anchor = 'hip' | 'neck' | 'armL' | 'armR' | 'back';
 
@@ -195,7 +196,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.92, 0.36, 0.16], [0, 0.5, -0.24], 'primary', { sh: 2 }),
       block([0.56, 0.24, 0.44], [0, 0.08, 0], 'secondary'),
       block([0.62, 0.1, 0.42], [0, 0.69, 0], 'secondary'),
-      ball(0.1, [0, 0.42, -0.22], 'hot'),
+      ball(0.1, [0, 0.42, -0.22], 'reactor'),
       tube(0.08, 0.3, [0.2, 0.58, 0.36], 'dark', { r: [-60, 0, 10], t: 0.8, mx: true }),
       slats([0.04, 0.22, 0.3], [0.41, 0.36, 0.02], 'dark', { n: 3, mx: true }),
       shoulderAxle(0.37, 0.56, 0.52),
@@ -207,7 +208,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
     shapes: [
       block([0.5, 0.42, 0.4], [0, 0.38, 0.04], 'frame'),
       wedge([0.62, 0.48, 0.42], [0, 0.42, -0.06], 'primary', { t: [0.6, 0.8], sh: 2 }),
-      ball(0.09, [0, 0.42, -0.14], 'hot'),
+      ball(0.09, [0, 0.42, -0.14], 'reactor'),
       block([0.36, 0.2, 0.3], [0, 0.1, 0], 'secondary'),
       tube(0.065, 0.56, [0, 0.4, 0.25], 'cool', { n: 8 }),
       ring(0.1, 0.025, [0, 0.26, 0.25], 'frame', { r: [90, 0, 0], n: 8 }),
@@ -227,9 +228,9 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.08, 0.6, 0.72], [0.52, 0.4, 0], 'secondary', { mx: true }),
       block([1.0, 0.08, 0.1], [0, 0.76, 0.3], 'secondary'),
       slats([0.6, 0.16, 0.4], [0, 0.06, 0], 'dark', { n: 4 }),
-      slats([0.36, 0.2, 0.06], [0, 0.36, -0.37], 'hot', { n: 3 }),
+      slats([0.36, 0.2, 0.06], [0, 0.36, -0.37], 'reactor', { n: 3 }),
       // The furnace mouth the vents sit in, bared when the shell shears.
-      block([0.4, 0.24, 0.08], [0, 0.36, -0.31], 'hot'),
+      block([0.4, 0.24, 0.08], [0, 0.36, -0.31], 'reactor'),
       tube(0.12, 0.16, [0, 0.74, 0], 'frame', { n: 8 }),
       shoulderAxle(0.49, 0.66, 0.56, 0.07),
     ],
@@ -243,7 +244,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       ring(0.41, 0.03, [0, 0.42, 0], 'frame', { r: [90, 0, 0], n: 10 }),
       ring(0.41, 0.03, [0, 0.62, 0], 'frame', { r: [90, 0, 0], n: 10 }),
       block([0.5, 0.42, 0.12], [0, 0.42, -0.36], 'secondary', { sh: 2 }),
-      tube(0.12, 0.05, [0, 0.42, -0.375], 'hot', { r: ALONG_Z, n: 8 }),
+      tube(0.12, 0.05, [0, 0.42, -0.375], 'reactor', { r: ALONG_Z, n: 8 }),
       tube(0.03, 0.5, [0.3, 0.42, -0.3], 'cool', { n: 5, mx: true }),
       tube(0.03, 0.42, [0.42, 0.4, 0.08], 'cool', { r: [0, 0, 30], n: 5, mx: true }),
       tube(0.34, 0.08, [0, 0.74, 0], 'frame', { n: 10 }),
@@ -256,7 +257,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
   core_reactor_overdrive: {
     shapes: [
       block([0.7, 0.6, 0.26], [0, 0.4, 0.18], 'frame'),
-      ball(0.24, [0, 0.42, -0.06], 'hot', { n: 1 }),
+      ball(0.24, [0, 0.42, -0.06], 'reactor', { n: 1 }),
       block([0.62, 0.05, 0.08], [0, 0.24, -0.3], 'dark'),
       block([0.62, 0.05, 0.08], [0, 0.42, -0.32], 'dark'),
       block([0.62, 0.05, 0.08], [0, 0.6, -0.3], 'dark'),
@@ -278,7 +279,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       tube(0.08, 0.18, [0.44, 0.24, 0], 'dark', { r: ALONG_X, n: 8, mx: true }),
       block([0.5, 0.1, 0.36], [0, 0.72, 0], 'secondary'),
       block([0.4, 0.2, 0.32], [0, 0.08, 0], 'frame'),
-      ball(0.1, [0, 0.42, -0.2], 'hot'),
+      ball(0.1, [0, 0.42, -0.2], 'reactor'),
       block([0.3, 0.28, 0.1], [0, 0.42, -0.27], 'primary', { sh: 2 }),
       shoulderAxle(0.235, 0.54, 0.56),
     ],
