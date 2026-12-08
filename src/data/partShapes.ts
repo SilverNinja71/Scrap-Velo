@@ -138,7 +138,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       tube(0.055, 0.2, [0, 0.08, 0.02], 'chrome', { n: 6 }),
       tube(0.025, 0.18, [0.07, 0.1, 0.05], 'frame', { n: 5, r: [0, 0, -12] }),
       block([0.26, 0.18, 0.3], [0, 0.24, 0], 'primary'),
-      block([0.18, 0.04, 0.03], [0, 0.24, -0.15], 'glow'),
+      // Low on the face, clear of the teeth's sweep (0.25 round the blade's hub).
+      block([0.18, 0.04, 0.03], [0, 0.19, -0.15], 'glow'),
       block([0.06, 0.12, 0.2], [0, 0.36, 0.02], 'frame'),
       // The blade: a round body that looks the same spinning or not, ringed by nine teeth (three spinning
       // triangles 40° apart) turning slowly enough to read even at 30 fps (a 12-gon at 22 rad/s strobed).
@@ -160,7 +161,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
   },
   head_vented_aero: {
     shapes: [
-      neckStub(),
+      // A taller stub: the head's underside slopes up from the back.
+      tube(0.07, 0.14, [0, 0.06, 0], 'frame', { n: 6 }),
       wedge([0.3, 0.2, 0.46], [0, 0.2, -0.04], 'primary', { t: [0.25, 0.45] }),
       wedge([0.04, 0.3, 0.14], [0, 0.33, 0.1], 'secondary', { r: [90, 0, 0], t: [1, 0.2] }),
       block([0.16, 0.035, 0.05], [0, 0.25, -0.12], 'glow', { r: [-20, 0, 0] }),
@@ -174,8 +176,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       tube(0.045, 0.04, [0.06, 0.23, -0.16], 'glow', { r: ALONG_Z, n: 8 }),
       tube(0.034, 0.04, [-0.08, 0.2, -0.16], 'glow', { r: ALONG_Z, n: 8 }),
       block([0.12, 0.14, 0.18], [-0.21, 0.18, 0.04], 'dark'),
-      tube(0.02, 0.14, [0.16, 0.38, 0.04], 'frame', { n: 5 }),
-      tube(0.15, 0.04, [0.16, 0.47, 0.04], 'secondary', { r: [-70, 0, 0], t: 0.35, n: 10, spin: ['y', 2] }),
+      tube(0.02, 0.14, [0.09, 0.38, 0.04], 'frame', { n: 5 }),
+      tube(0.15, 0.04, [0.09, 0.47, 0.04], 'secondary', { r: [-70, 0, 0], t: 0.35, n: 10, spin: ['y', 2] }),
     ],
   },
   head_furnace_mask: {
@@ -195,7 +197,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.78, 0.5, 0.52], [0, 0.38, 0.02], 'frame'),
       block([0.92, 0.36, 0.16], [0, 0.5, -0.24], 'primary', { sh: 2 }),
       block([0.56, 0.24, 0.44], [0, 0.08, 0], 'secondary'),
-      block([0.62, 0.1, 0.42], [0, 0.69, 0], 'secondary'),
+      // Down onto the frame, so the neck stays put when the chest plate shears.
+      block([0.62, 0.12, 0.42], [0, 0.68, 0], 'secondary'),
       ball(0.1, [0, 0.42, -0.22], 'reactor'),
       tube(0.08, 0.3, [0.2, 0.58, 0.36], 'dark', { r: [-60, 0, 10], t: 0.8, mx: true }),
       slats([0.04, 0.22, 0.3], [0.41, 0.36, 0.02], 'dark', { n: 3, mx: true }),
@@ -214,7 +217,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       ring(0.1, 0.025, [0, 0.26, 0.25], 'frame', { r: [90, 0, 0], n: 8 }),
       ring(0.1, 0.025, [0, 0.52, 0.25], 'frame', { r: [90, 0, 0], n: 8 }),
       wedge([0.26, 0.04, 0.5], [0.46, 0.58, 0.16], 'secondary', { r: [0, -110, -10], t: [0.3, 1], mx: true }),
-      block([0.4, 0.08, 0.3], [0, 0.66, 0], 'frame'),
+      // Down onto the frame, so the neck stays put when the shell shears.
+      block([0.4, 0.12, 0.3], [0, 0.64, 0], 'frame'),
       shoulderAxle(0.235, 0.44, 0.52),
     ],
     ports: [{ p: [0.14, 0.24, 0.32], d: [0, -0.4, 1], s: 0.06, mx: true }],
@@ -228,6 +232,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.08, 0.6, 0.72], [0.52, 0.4, 0], 'secondary', { mx: true }),
       block([1.0, 0.08, 0.1], [0, 0.76, 0.3], 'secondary'),
       slats([0.6, 0.16, 0.4], [0, 0.06, 0], 'dark', { n: 4 }),
+      // The grate's housing: holds the lower vanes and sits on the hip.
+      block([0.56, 0.2, 0.3], [0, 0.03, 0.02], 'dark'),
       slats([0.36, 0.2, 0.06], [0, 0.36, -0.37], 'reactor', { n: 3 }),
       // The furnace mouth the vents sit in, bared when the shell shears.
       block([0.4, 0.24, 0.08], [0, 0.36, -0.31], 'reactor'),
@@ -274,7 +280,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
   core_gyro_spin: {
     shapes: [
       block([0.5, 0.48, 0.44], [0, 0.4, 0], 'frame'),
-      ring(0.42, 0.05, [0, 0.42, 0], 'primary', { r: [0, 90, 0], n: 14, spin: ['y', 2.5] }),
+      // A gyro: the ring spins in its own plane, so it never sweeps through the axles, plate or add-ons.
+      ring(0.42, 0.05, [0, 0.42, 0], 'primary', { r: [0, 90, 0], n: 14, spin: ['z', 4] }),
       ring(0.36, 0.04, [0, 0.42, 0], 'secondary', { n: 12 }),
       tube(0.08, 0.18, [0.44, 0.24, 0], 'dark', { r: ALONG_X, n: 8, mx: true }),
       block([0.5, 0.1, 0.36], [0, 0.72, 0], 'secondary'),
@@ -431,7 +438,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       tube(0.035, 0.3, [0.2, -0.5, 0.1], 'dark', { r: [-35, 0, 0], n: 5, mx: true }),
       wedge([0.06, 0.16, 0.26], [0.2, -0.8, 0.2], 'secondary', { r: [-20, 0, 0], t: [1, 0.3], mx: true, sh: 2 }),
       wedge([0.2, 0.08, 0.3], [0.2, -0.95, -0.06], 'primary', { t: [0.4, 0.6], mx: true }),
-      ball(0.07, [0.2, -0.86, 0.09], 'frame', { mx: true }),
+      ball(0.078, [0.2, -0.86, 0.09], 'frame', { mx: true }),
     ],
     ports: [{ p: [0.2, -0.84, 0.32], d: [0, 0, 1], s: 0.05, mx: true }],
     anchors: { hip: [0, -0.12, 0] },
@@ -453,10 +460,11 @@ export const PART_SHAPES: Record<string, PartShape> = {
   legs_hover_turbines: {
     shapes: [
       block([0.5, 0.16, 0.36], [0, -0.22, 0], 'frame'),
-      block([0.22, 0.1, 0.14], [0.27, -0.33, 0], 'frame', { r: [0, 0, -20], mx: true }),
+      block([0.22, 0.1, 0.14], [0.27, -0.36, 0], 'frame', { r: [0, 0, -20], mx: true }),
       tube(0.17, 0.605, [0.36, -0.58, 0.0275], 'primary', { r: ALONG_Z, t: 0.8, n: 10, mx: true }),
       ring(0.17, 0.035, [0.36, -0.58, -0.3], 'cool', { n: 12, mx: true }),
-      // The fan sits 0.03 inside the intake lip (the ring), clear of the nacelle's front cap.
+      // The fan's face sits 0.03 behind the intake lip (the ring) and 0.03 proud of the nacelle's front cap;
+      // its rear 0.01 is sunk into the cap (no coplanar faces).
       tube(0.13, 0.04, [0.36, -0.58, -0.285], 'dark', { r: ALONG_Z, n: 6, mx: true, spin: ['y', 18] }),
       tube(0.12, 0.1, [0.36, -0.58, 0.36], 'dark', { r: ALONG_Z, n: 8, mx: true }),
       wedge([0.3, 0.06, 0.4], [0, -0.325, 0], 'secondary', { t: [0.5, 1], sh: 2 }),
@@ -493,11 +501,14 @@ export const PART_SHAPES: Record<string, PartShape> = {
   // ==================== SHOULDER ADD-ONS (at the back mount; +Z is behind the bot) ====================
   shoulder_micro_missiles: {
     shapes: [
+      // A base plate on the back anchor, so the pod's mount sits on every core.
+      block([0.28, 0.06, 0.14], [0.08, 0, 0.04], 'frame'),
       block([0.08, 0.26, 0.08], [0.18, 0.1, 0.04], 'frame', { r: [0, 0, -20] }),
       block([0.28, 0.2, 0.34], [0.28, 0.28, 0], 'primary', { r: [-15, 0, 0] }),
       block([0.24, 0.16, 0.03], [0.28, 0.3, -0.17], 'dark', { r: [-15, 0, 0] }),
-      block([0.22, 0.03, 0.02], [0.28, 0.34, -0.19], 'hot', { r: [-15, 0, 0] }),
-      block([0.22, 0.03, 0.02], [0.28, 0.26, -0.19], 'hot', { r: [-15, 0, 0] }),
+      // Warning strips on the pod's face, 4 cm either side of its centre, 8 mm sunk into it.
+      block([0.22, 0.03, 0.02], [0.28, 0.334, -0.197], 'hot', { r: [-15, 0, 0] }),
+      block([0.22, 0.03, 0.02], [0.28, 0.257, -0.176], 'hot', { r: [-15, 0, 0] }),
     ],
   },
   shoulder_coolant_radiator: {
@@ -505,6 +516,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.5, 0.12, 0.2], [0, 0.06, 0.02], 'frame'),
       wedge([0.36, 0.03, 0.26], [0.3, 0.16, 0.06], 'secondary', { r: [0, 0, 20], t: [1, 0.7], mx: true }),
       wedge([0.32, 0.03, 0.24], [0.28, 0.26, 0.06], 'secondary', { r: [0, 0, 26], t: [1, 0.7], mx: true }),
+      // The spine the upper fins hang from.
+      block([0.04, 0.14, 0.06], [0.2, 0.17, 0.06], 'frame', { mx: true }),
       block([0.3, 0.015, 0.04], [0.3, 0.18, 0.06], 'cool', { r: [0, 0, 20], mx: true }),
       block([0.26, 0.015, 0.04], [0.28, 0.28, 0.06], 'cool', { r: [0, 0, 26], mx: true }),
     ],
@@ -521,9 +534,10 @@ export const PART_SHAPES: Record<string, PartShape> = {
     shapes: [
       block([0.2, 0.1, 0.2], [0.16, 0.05, 0.04], 'frame'),
       tube(0.05, 0.34, [0.16, 0.27, 0.04], 'frame', { n: 6 }),
-      ring(0.08, 0.02, [0.16, 0.2, 0.04], 'cool', { r: [90, 0, 0], n: 8 }),
-      ring(0.08, 0.02, [0.16, 0.3, 0.04], 'cool', { r: [90, 0, 0], n: 8 }),
-      ring(0.08, 0.02, [0.16, 0.4, 0.04], 'cool', { r: [90, 0, 0], n: 8 }),
+      // Coils hugging the mast.
+      ring(0.07, 0.02, [0.16, 0.2, 0.04], 'cool', { r: [90, 0, 0], n: 8 }),
+      ring(0.07, 0.02, [0.16, 0.3, 0.04], 'cool', { r: [90, 0, 0], n: 8 }),
+      ring(0.07, 0.02, [0.16, 0.4, 0.04], 'cool', { r: [90, 0, 0], n: 8 }),
       ball(0.05, [0.16, 0.46, 0.04], 'cool'),
     ],
   },

@@ -26,8 +26,9 @@ import { heatBand, heatFlicker, HEAT_BAND_COLOR } from './heatBands';
 import { GLOW_LUM, metal, toLuminance } from './materials';
 
 /**
- * Callback fired (allocation-free) whenever a bot crosses an Instability damage stage (50%, 100%, 150%),
- * letting `Fx` burst hull-coloured plate debris as plates shear (50, 100 %), or hot sparks at 150 %.
+ * Callback fired (allocation-free) for each Instability damage stage (50%, 100%, 150%) a bot crosses, once per
+ * stage even when one hit crosses several, letting `Fx` burst hull-coloured plate debris as plates shear
+ * (50, 100 %), or hot sparks at 150 %.
  */
 export type PlateShearHook = (pos: Vector3, dir: Vector3, colorHex: number, stage: 1 | 2 | 3) => void;
 
@@ -228,13 +229,14 @@ export class BotView {
     this.lastVel.copy(bot.vel);
     this.body.rotation.set(this.tilt, bot.yaw, this.bank, 'YXZ');
 
-    // Modular damage stages: plates shear at 50 and 100 % Instability (150 % only bursts sparks).
+    // Modular damage stages: plates shear at 50 and 100 % Instability (150 % only bursts sparks). One heavy hit
+    // can cross several stages at once: the hook fires for each, so every plate that hides here flies off.
     const stage = damageStage(bot.instability);
     if (stage > this.lastDamageStage && this.onPlateShear) {
       shearDir.copy(bot.vel);
       if (shearDir.lengthSq() < 0.01) shearDir.set(0, 1, 0);
       else shearDir.normalize();
-      this.onPlateShear(this.renderPos, shearDir, this.hullColorHex, stage as 1 | 2 | 3);
+      for (let s = this.lastDamageStage + 1; s <= stage; s++) this.onPlateShear(this.renderPos, shearDir, this.hullColorHex, s as 1 | 2 | 3);
     }
     this.lastDamageStage = stage;
     const asm = this.assembly;

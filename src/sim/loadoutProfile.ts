@@ -21,7 +21,9 @@ import { ARCHETYPES, type ArchetypeId, type ArchetypeProfile } from './archetype
  *
  * Rail heat is the same for every build (railHeatMult 1), so a part swap across a weight-class line never
  * silently changes it. Fields the unbound grapple and mace still read come from the weight-class archetype
- * (Phase 2 removes them). The ratio clamps (0.25–4) bound every other number; PROFILE_BOUNDS lists them.
+ * (Phase 2 removes them). The ratio clamps (0.25–4) bound the mass-, thrust-, dash- and heat-derived numbers;
+ * ramMult (and hitstopMult from it) only has a floor of 0.5. PROFILE_BOUNDS is the envelope the loadout test
+ * pins: cooling, top speed, boost and radius.
  * Every derived number is rounded to 1e-4 so peers on different engines build bit-identical profiles.
  */
 export const REFERENCE = { mass: 96, thrustPower: 48, dashImpulse: 29, heatCapacity: 51, coolingRate: 14 } as const;

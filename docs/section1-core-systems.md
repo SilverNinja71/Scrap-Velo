@@ -229,13 +229,13 @@ These are the Section 1 bindings. Phase 1 unbinds everything but the thrusters, 
 | Source | Heat |
 |---|---|
 | Jump from ground / air burst / dash | 4 / 14 / 16% (× chassis heat mult) |
-| Sustained jets | 28%/s after 0.18 s of hold |
+| Sustained jets | 24%/s (× chassis heat mult) after 0.18 s of hold |
 | Air-Brake Dodge | 25% flat |
 | Forge vent | 45%/s, +55 m/s² lift, horizontal boost up to 103 mph |
 | Magnetic rail grind | 40%/s × rail mult; accelerates to 94 mph |
 | Coolant waterfall | Instantly to 0%, and cancels an overheat stall. Heat made inside is vented every tick; `coolantVent` fires on entry, on a cancelled stall, then once per 25% vented |
 
-Passive cooling (the per-chassis rate below) pauses for 0.35 s after any heat gain, so hovering and grinding build heat steadily: about 3.5 s of continuous hover overheats a Strider.
+Passive cooling (the per-chassis rate below) pauses for 0.35 s after any heat gain, so jetting and grinding build heat steadily: about 4.2 s of continuous jets overheats a Strider (3.3–5.6 s across the Phase 1 presets).
 
 At 100% the bot **stalls for 2 s**: no jets, dash or dodge, and only 30% air steering. It then recovers at 40% heat. The grapple still works, since the winch is not a thruster, so a skilled player can swing to safety. Rails do not catch a stalled bot.
 

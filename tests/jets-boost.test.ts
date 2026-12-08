@@ -137,13 +137,14 @@ describe('quick-boost aim and settle', () => {
 
   /**
    * Attacker 0 and rival 1 (Striders) in the air at y 30 (the rival `below` m lower), `d` m apart along -Z,
-   * the rival feathering Space to hover (and drifting sideways along +X at `strafe` m/s). Bot 0 boosts on
-   * tick 0, soft-locked on bot 1, with the stick on W or neutral, its camera looking level along -Z.
+   * the rival feathering Space to hover (and drifting sideways along +X at `strafe` m/s). Bot 0, moving at
+   * `own`, boosts on tick 0, soft-locked on bot 1, with the stick on W or neutral, its camera looking level
+   * along -Z.
    */
-  const lockBoost = (d: number, below: number, stick: boolean, strafe = 0) => {
+  const lockBoost = (d: number, below: number, stick: boolean, strafe = 0, own: [number, number, number] = [0, 0, 0]) => {
     const w = presetWorld(['strider', 'strider']);
     const [a, b] = w.bots;
-    placeBot(w, 0, [0, 30, 0]);
+    placeBot(w, 0, [0, 30, 0], own);
     placeBot(w, 1, [0, 30 - below, -d], [strafe, 0, 0]);
     a.airJumped = b.airJumped = true;
     const events = run(w, TICK_RATE, (t, i) => {
@@ -169,6 +170,44 @@ describe('quick-boost aim and settle', () => {
       expect(lockBoost(d, 8, true), `below, W, ${d} m`).toHaveLength(1);
     }
     for (const d of [8, 12]) expect(lockBoost(d, 0, false, 12.8), `strafing, ${d} m`).toHaveLength(1);
+  });
+
+  it('a locked boost connects from a moving attacker: the boost keeps its drift across the aim, so the lead allows for it', () => {
+    // Air-strafing at about air speed, rising off a jump, falling, and both at once; the stick neutral or on W.
+    const MOVING: [number, number, number][] = [[16, 0, 0], [-17.6, 0, 0], [0, 12, 0], [0, 6, 0], [0, -12, 0], [11, 8, -4]];
+    for (const d of [8, 12, 16]) {
+      for (const own of MOVING) {
+        expect(lockBoost(d, 0, false, 0, own), `no stick, moving ${own}, ${d} m`).toHaveLength(1);
+        expect(lockBoost(d, 0, true, 0, own), `W, moving ${own}, ${d} m`).toHaveLength(1);
+      }
+    }
+  });
+
+  it('a locked boost rams a standing rival from a ground strafe, and from just after a jump', () => {
+    /** Both on the floor, the rival `d` m off along -Z. The attacker runs a strafe (stick +X) or jumps, then W+Shift soft-locked. */
+    const groundLock = (d: number, how: 'strafe' | 'jump') => {
+      const w = presetWorld(['strider', 'strider']);
+      const [a, b] = w.bots;
+      const y = a.pos.y;
+      placeBot(w, 0, how === 'strafe' ? [-10, y, 0] : [0, y, 0], how === 'strafe' ? [profileOf(a).maxGroundSpeed, 0, 0] : [0, 0, 0]);
+      placeBot(w, 1, [0, b.pos.y, -d]);
+      const fire = how === 'strafe' ? TICK_RATE / 2 : 3;
+      const events = run(w, 2 * TICK_RATE, (t, i) => {
+        i[0].lockTarget = 1;
+        i[0].aim.set(0, 0, -1);
+        if (how === 'strafe' && t < fire) i[0].move.set(1, 0, 0);
+        if (how === 'jump') i[0].jet = t === 0;
+        if (t === fire) {
+          i[0].move.set(0, 0, -1);
+          i[0].boost = true;
+        }
+      });
+      return ofType(events, 'hit').filter((h) => h.source === 'ram' && h.attacker === 0 && h.target === 1);
+    };
+    for (const d of [8, 12, 16]) {
+      expect(groundLock(d, 'strafe'), `strafe, ${d} m`).toHaveLength(1);
+      expect(groundLock(d, 'jump'), `jump, ${d} m`).toHaveLength(1);
+    }
   });
 
   it('the lock does not steer a boost with the stick far off the bearing, or at a rival beyond boostLockRange', () => {

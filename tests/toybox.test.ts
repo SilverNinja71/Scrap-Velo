@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { ARENAS, createArenaDef } from '../src/arenas';
 import { thrusterToybox } from '../src/arenas/thrusterToybox';
+import { castRay } from '../src/sim/arena';
 import { DEFAULT_PRESET } from '../src/data/presets';
 import { DUMMY_BEHAVIORS, Sandbox } from '../src/game/sandbox';
 import { profileOf } from '../src/sim/bot';
@@ -123,30 +124,72 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     expect(rammedBack).toBeGreaterThan(0);
   });
 
-  it("'spar' ram-backs line up on deck lanes: they land, and never knock the standing player off the deck", () => {
-    let rams = 0;
-    let outs = 0;
-    for (const r of [20, 26, 32, 38, 44]) {
-      for (const a of [0, 0.7, 2.2]) {
-        const sb = new Sandbox();
-        const w = sb.world;
-        const player = w.bots[0];
-        player.pos.set(r * Math.cos(a), player.pos.y, r * Math.sin(a));
-        player.prevPos.copy(player.pos);
-        w.onType('hit', (e) => {
-          if (e.target === 0) rams++;
-        });
-        w.onType('ringOut', (e) => {
-          if (e.bot === 0) outs++;
-        });
-        tick(sb, TICK_RATE);
-        // As if the player had just boost-rammed a dummy: 8 s of ram-backs, every dummy taking turns.
-        (sb as unknown as { provokedUntil: number }).provokedUntil = w.tick + 8 * TICK_RATE;
-        tick(sb, 8 * TICK_RATE);
-      }
+  /**
+   * The player (`build`) stands at (r, a) on the Toybox deck while the 'spar' dummies are provoked for 8 s, then
+   * 3 s more for any knock-off to play out (`hop`: the player hops whenever it lands). Counts ram hits on the
+   * player by dummy, whether it rang out, whether it ended off the deck, and the furthest it was moved (flat)
+   * from where it stood with no hit on it in the last 4 s: a shove.
+   */
+  function spar(build: string, r: number, a: number, hop = false) {
+    const sb = new Sandbox(build);
+    const w = sb.world;
+    const player = w.bots[0];
+    player.pos.set(r * Math.cos(a), player.pos.y, r * Math.sin(a));
+    player.prevPos.copy(player.pos);
+    const rams = [0, 0, 0, 0];
+    let out = false;
+    let lastHit = -Infinity;
+    w.onType('hit', (e) => {
+      if (e.target !== 0) return;
+      rams[e.attacker]++;
+      lastHit = w.tick;
+    });
+    w.onType('ringOut', (e) => {
+      if (e.bot === 0) out = true;
+    });
+    tick(sb, TICK_RATE);
+    // As if the player had just boost-rammed a dummy: 8 s of ram-backs, every dummy taking turns.
+    (sb as unknown as { provokedUntil: number }).provokedUntil = w.tick + 8 * TICK_RATE;
+    const stood = player.pos.clone();
+    let shove = 0;
+    for (let i = 0; i < 11 * TICK_RATE; i++) {
+      sb.beforeStep();
+      if (hop) sb.intents[0].jet = player.grounded && i % 50 === 0;
+      w.step(sb.intents);
+      if (w.tick - lastHit < 4 * TICK_RATE || !player.grounded) stood.copy(player.pos);
+      else shove = Math.max(shove, Math.hypot(player.pos.x - stood.x, player.pos.z - stood.z));
     }
-    expect(outs).toBe(0);
-    expect(rams).toBeGreaterThan(5);
+    const probe = new Vector3(player.pos.x, player.pos.y + 1, player.pos.z);
+    const onDeck = castRay(w.arena, probe, new Vector3(0, -1, 0), 5, w.broken, { t: 0, collider: -1 });
+    return { rams, out, onDeck, shove };
+  }
+  const DECK = [20, 28, 36, 44, 46].flatMap((r) => Array.from({ length: 12 }, (_, k) => [r, (k * Math.PI) / 6 + 0.13] as const));
+
+  it("'spar' ram-backs never knock a player standing still off the deck, nor shove one without a hit", () => {
+    // The default Strider, which a ram from a fresh dummy carries 22–46 m (the Valkyrie's and Ripper's, 40 m or
+    // more, seldom fit a lane on the 32 m-wide deck), and the Anvil, carried 14–28 m; at the rim too.
+    for (const build of ['strider', 'anvil']) {
+      const byDummy = [0, 0, 0, 0];
+      for (const [r, a] of DECK) {
+        const s = spar(build, r, a);
+        const at = `${build} at r ${r}, a ${a.toFixed(2)}`;
+        expect(s.out, `${at}: rung out`).toBe(false);
+        expect(s.onDeck, `${at}: ended off the deck`).toBe(true);
+        expect(s.shove, `${at}: shoved with no hit`).toBeLessThan(1);
+        s.rams.forEach((n, d) => (byDummy[d] += n));
+      }
+      // Rams do happen: 18 on the Strider (mostly the Anvil dummy's), 8/11/5 by dummy on the Anvil.
+      if (build === 'anvil') for (const d of [1, 2, 3]) expect(byDummy[d], `dummy ${d} rams an Anvil`).toBeGreaterThan(2);
+      else expect(byDummy[1] + byDummy[2] + byDummy[3], 'rams on the Strider').toBeGreaterThan(10);
+    }
+  });
+
+  it("'spar' dummies never ram a hopping player: it could be met in the air and carried off", () => {
+    for (const [r, a] of DECK.filter((_, i) => i % 2 === 0)) {
+      const s = spar('strider', r, a, true);
+      expect(s.rams.reduce((x, y) => x + y), `r ${r}, a ${a.toFixed(2)}`).toBe(0);
+      expect(s.out).toBe(false);
+    }
   });
 
   it("R (resetAll) calms the 'spar' dummies: no ram-backs on the freshly reset player", () => {

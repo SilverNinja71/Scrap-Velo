@@ -1,6 +1,6 @@
-import { BufferGeometry, CylinderGeometry, Euler, IcosahedronGeometry, Matrix4, Quaternion, TorusGeometry, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, CylinderGeometry, Euler, IcosahedronGeometry, Matrix4, Quaternion, TorusGeometry, Vector3 } from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ShapeSpec, V3 } from '../../data/partShapes';
 import { chamferBox } from '../materials';
 
@@ -9,8 +9,8 @@ import { chamferBox } from '../materials';
  * only `position` and `normal` (bots use no textures), so any set of shapes merges into one geometry per
  * finish. Blocks, wedges and slats keep flat normals, so every facet has its own specular streak like
  * the chamfered blocks: the stylized, machined look of the visual direction. Round shapes (tubes, rings,
- * balls, barrels) get creased normals instead: their sides shade smooth while caps and the rings'
- * diamond edges stay crisp, so they read as round at the same triangle count.
+ * balls, barrels) get creased, angle-weighted normals instead: their sides shade smooth and truly radial
+ * while caps and the rings' diamond edges stay crisp, so they read as round at the same triangle count.
  *
  * Intermediate pieces are never rendered, so they hold no GPU buffers: they are left to the garbage
  * collector rather than dispose()d (only what a BotView shows is its to free).
@@ -21,6 +21,55 @@ const DEG = Math.PI / 180;
  * less apart) and an icosahedron's facets (about 42°), but not the 90° edges of caps and ring diamonds.
  */
 const CREASE = 75 * DEG;
+const CREASE_COS = Math.cos(CREASE);
+
+/** Corners that round to the same point of a 1e-4 grid (bot radii) share a position: seams, shared edges. */
+const WELD = 1e4;
+
+/**
+ * Creased normals, weighted by angle: each corner averages the faces that share its position and lie
+ * within CREASE of its own face, each counted by its corner angle there. A quad then counts the same
+ * however it is split into triangles, so a tube's sides shade exactly radial. (three's toCreasedNormals
+ * counts triangles: on a cylinder, where every side quad is two triangles, that leans each side normal
+ * 5–14° round the axis, and the highlights ran diagonally.)
+ */
+function creasedNormals(g: BufferGeometry): BufferGeometry {
+  const p = g.getAttribute('position');
+  const face: Vector3[] = [];
+  const angle = new Float64Array(p.count);
+  const shared = new Map<string, number[]>();
+  const v = [new Vector3(), new Vector3(), new Vector3()];
+  const e1 = new Vector3();
+  const e2 = new Vector3();
+  for (let f = 0; f < p.count / 3; f++) {
+    for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, 3 * f + k);
+    // The same face normal as computeVertexNormals: (c - b) x (a - b).
+    face.push(new Vector3().crossVectors(e1.subVectors(v[2], v[1]), e2.subVectors(v[0], v[1])).normalize());
+    for (let k = 0; k < 3; k++) {
+      const i = 3 * f + k;
+      angle[i] = e1.subVectors(v[(k + 1) % 3], v[k]).angleTo(e2.subVectors(v[(k + 2) % 3], v[k]));
+      const key = `${Math.round(v[k].x * WELD)},${Math.round(v[k].y * WELD)},${Math.round(v[k].z * WELD)}`;
+      const corners = shared.get(key);
+      if (corners) corners.push(i);
+      else shared.set(key, [i]);
+    }
+  }
+  const normals = new Float32Array(p.count * 3);
+  const sum = new Vector3();
+  for (const corners of shared.values()) {
+    for (const i of corners) {
+      const own = face[Math.floor(i / 3)];
+      sum.set(0, 0, 0);
+      for (const j of corners) {
+        const other = face[Math.floor(j / 3)];
+        if (own.dot(other) > CREASE_COS) sum.addScaledVector(other, angle[j]);
+      }
+      sum.normalize().toArray(normals, 3 * i);
+    }
+  }
+  g.setAttribute('normal', new BufferAttribute(normals, 3));
+  return g;
+}
 
 /**
  * Keeps only position and normal, non-indexed (a copy when `g` is indexed): flat-shaded, or with `smooth`
@@ -29,7 +78,7 @@ const CREASE = 75 * DEG;
 function normalize(g: BufferGeometry, smooth = false): BufferGeometry {
   const out = g.index ? g.toNonIndexed() : g;
   for (const name of Object.keys(out.attributes)) if (name !== 'position') out.deleteAttribute(name);
-  if (smooth) return toCreasedNormals(out, CREASE);
+  if (smooth) return creasedNormals(out);
   out.computeVertexNormals();
   return out;
 }

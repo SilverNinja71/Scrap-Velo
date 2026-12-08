@@ -1,5 +1,5 @@
 /**
- * Heat readout bands shared by the thruster nozzles and plumes and the HUD heat bar (Build Prompt Phase 1):
+ * Heat readout bands shared by the thruster nozzles and plumes and the HUD heat bar (Game Feel: Diegetic HUD):
  * cyan below 50 %, amber from 50 %, red from 85 % (flickering). While the thrusters are stalled the nozzles go
  * dark (`stalled` is gunmetal) and the HUD bar instead shows a full, flashing red alarm with the stall countdown.
  */

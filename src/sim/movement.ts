@@ -18,6 +18,8 @@ const desired = new Vector3();
 const tmp = new Vector3();
 const boostDir = new Vector3();
 const toLock = new Vector3();
+const lead = new Vector3();
+const drift = new Vector3();
 
 /**
  * Thruster lift left at the bot's height: full up to thinAirStart below the arena's ceiling, fading to none
@@ -124,8 +126,7 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
   // (a fast double-tap; a press made during a hit-stop, replayed on its first free tick, while the frozen
   // cooldown still runs).
   if (pressed.boost) {
-    const fired = quickBoost(w, bot, intent, move, moveAmt, pressed.jet);
-    if (!fired && bot.boostCooldown > 0 && bot.hitstun <= 0 && thrustersOnline(bot)) bot.boostQueue = m.boostBuffer;
+    if (!quickBoost(w, bot, intent, move, moveAmt, pressed.jet)) bufferBoost(w, bot);
   } else if (bot.boostQueue > 0 && bot.boostCooldown <= 0) {
     bot.boostQueue = 0;
     quickBoost(w, bot, intent, move, moveAmt, pressed.jet);
@@ -167,7 +168,15 @@ export function canQuickBoost(bot: Bot): boolean {
 }
 
 /**
- * Quick-boost dash (Build Prompt: "Shift: sharp burst in movement direction; costs 25% Heat"). The direction:
+ * A quick-boost press refused only by the cooldown waits boostBuffer, then fires as the cooldown ends (applyControl,
+ * or World.controlBot for a bot on a rail, which leaves the rail to fire it).
+ */
+export function bufferBoost(w: World, bot: Bot): void {
+  if (bot.boostCooldown > 0 && bot.hitstun <= 0 && thrustersOnline(bot)) bot.boostQueue = w.tuning.movement.boostBuffer;
+}
+
+/**
+ * Quick-boost dash (Master Design controls: "Shift: sharp burst in movement direction; costs 25% Heat"). The direction:
  * - Soft-locked on a rival in play within boostLockRange, with the stick neutral or within boostLockConeDeg of
  *   the bearing to it: a lead at the rival (lockLead), so the boost is a boost-ram that connects.
  * - Otherwise the stick, level (Space pressed on the same tick as Shift tilts it up by boostClimb; a Space
@@ -226,7 +235,9 @@ export function quickBoost(
  * The lead for a lock-aimed quick-boost, written to `out`; false when it does not apply (no lock, the rival is
  * out or beyond boostLockRange, or the stick points more than boostLockConeDeg off the horizontal bearing to
  * it). It aims at where the rival will be after the flight time (dist / boostSpeed, at most 0.5 s), raised by
- * boostLockGravComp of the fall over that time. On the ground it never points down.
+ * boostLockGravComp of the fall over that time, and off by the drift of the bot's own motion across the boost,
+ * which the boost keeps (boostKeepPerp): a strafing, rising or falling attacker still connects. On the ground it
+ * never points down.
  */
 function lockLead(
   w: World,
@@ -250,8 +261,17 @@ function lockLead(
     if (cos < Math.cos((m.boostLockConeDeg * Math.PI) / 180)) return false;
   }
   const tl = Math.min(0.5, dist / Math.max(1e-3, boostSpeed));
-  out.copy(toLock).addScaledVector(tgt.vel, tl);
-  out.y += 0.5 * m.gravity * m.boostLockGravComp * tl * tl;
+  lead.copy(toLock).addScaledVector(tgt.vel, tl);
+  lead.y += 0.5 * m.gravity * m.boostLockGravComp * tl * tl;
+  if (lead.lengthSq() <= 1e-6) return false;
+  // Over the flight the kept motion across the heading carries the bot boostKeepPerp × v⊥ × tl off it: aim that far
+  // the other way. The motion across depends on the heading, so settle it in two passes.
+  out.copy(lead);
+  for (let pass = 0; pass < 2; pass++) {
+    out.normalize();
+    drift.copy(bot.vel).addScaledVector(out, -bot.vel.dot(out)).multiplyScalar(m.boostKeepPerp * tl);
+    out.copy(lead).sub(drift);
+  }
   return out.lengthSq() > 1e-6;
 }
 

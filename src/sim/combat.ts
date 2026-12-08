@@ -613,8 +613,10 @@ export function blankOutcome(): HitOutcome {
  * the target along the contact normal (m/s) and `theirs` the target's speed toward the rammer (negative
  * when fleeing). As with the mace, the rammer's own speed is the weapon: an oncoming target adds only
  * `targetSpeedCredit` of its speed, a fleeing one takes its full speed off. The open quick-boost window adds
- * `ramBoostBonusMph`. Then the mace formulas (computeHit), with the rammer's ramMult in place of the mace
- * multipliers and no charge.
+ * `ramBoostBonusMph`. Then the mace formulas (computeHit) for Instability, knockback and hit-stun, with the
+ * rammer's ramMult in place of the mace multipliers and no charge. Hit-stop has its own 20–60 ms ramp (capped
+ * at ramHitstopMax), which a punchier build (hitstopMult) only steepens: it reaches the cap at
+ * 80 / sqrt(hitstopMult) mph.
  */
 export function computeRam(t: Tuning, rammer: Bot, target: Bot, own: number, theirs: number, out: HitOutcome = blankOutcome()): HitOutcome {
   const c = t.combat;
@@ -682,21 +684,6 @@ function ramBefore(x: RamContact, y: RamContact): boolean {
 }
 
 /**
- * The boost-ram pass (momentum is damage), right after World.collideBots. For every pair that touched, each
- * bot's speed into the other along the normal is read from before the bump (`body.velBefore`; a bot in
- * hit-stop counts as still). Below `ramMinSpeed` for both it was only a bump. When both drive in at
- * `ramMinSpeed` or more and the slower at least `ramClashRatio` of the faster, it is a head-on Boost-Clash:
- * both freeze 80 ms and bounce apart, like two maces meeting. Otherwise the faster bot rams the other:
- * computeRam's Instability, hit-stop on both, a launch along the impact and kill credit; the target's velocity
- * goes back to what it was before the bump, so the launch alone decides how it flies (as for a mace hit).
- * A bot on `ramCooldown`, in hit-stun or still flying from a launch (`launched`, until it lands, slows or
- * self-propels) cannot ram, though it can still be rammed: a bot thrown into a bystander only bumps it, so a
- * ram's Instability and kill credit always go to the bot that drove in. An invulnerable target is skipped.
- * Like the mace pass, every ram is scored before any lands, then they land in the order the bodies met
- * (ties by attacker then target id), then shockwaves go off: no outcome depends on bot ids. Whether a target's
- * bump is undone is also decided when scoring, so it does not depend on which ram lands first.
- */
-/**
  * The closing speed a ram scores (m/s): the rammer's own speed along the contact normal, plus
  * targetSpeedCredit of a target driving into it, or less the speed of a target moving away.
  */
@@ -732,6 +719,24 @@ function unbump(bot: Bot, n: Vector3, body: BodyContacts): void {
   bot.vel.addScaledVector(n, -bot.vel.dot(n));
 }
 
+/**
+ * The boost-ram pass (momentum is damage), right after World.collideBots. For every pair that touched, each
+ * bot's speed into the other along the normal is read from before the bump (`body.velBefore`; a bot in
+ * hit-stop counts as still), and canRam decides which of the two can ram: boosting (the window or the settle
+ * after it) or over-running, at `ramMinSpeed` or more, and not on `ramCooldown`, in hit-stun or still flying
+ * from a launch (`launched`: until it slows below wallBounceMinSpeed or is back on the ground no faster than
+ * launchSpentRunFactor × its run speed, self-propels, catches a rail or respawns). A pair where neither can
+ * ram only bumps. When both can and the slower is at least `ramClashRatio` of the faster, it is a head-on
+ * Boost-Clash: both freeze 80 ms and bounce apart, like two maces meeting. Otherwise the bot that can ram (the
+ * faster, if both can) rams the other, unless ramImpact is under `ramMinImpact`: computeRam's Instability,
+ * hit-stop on both, a launch along the impact and kill credit; the target's velocity goes back to what it was
+ * before the bump, so the launch alone decides how it flies (as for a mace hit). A bot that cannot ram can
+ * still be rammed: a bot thrown into a bystander only bumps it, so a ram's Instability and kill credit always
+ * go to the bot that drove in. An invulnerable target is skipped.
+ * Like the mace pass, every ram is scored before any lands, then they land in the order the bodies met
+ * (ties by attacker then target id), then shockwaves go off: no outcome depends on bot ids. Whether a target's
+ * bump is undone is also decided when scoring, so it does not depend on which ram lands first.
+ */
 export function resolveRamContacts(w: World, pairs: BodyPairs, body: BodyContacts): void {
   const t = w.tuning;
   const c = t.combat;

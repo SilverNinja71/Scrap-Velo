@@ -1,5 +1,6 @@
 import { Color, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BotView } from '../src/render/botView';
 import { Fx } from '../src/render/fx';
 import { HEAT_BAND_COLOR } from '../src/render/heatBands';
 import { installFakeDom } from './fakeDom';
@@ -30,6 +31,16 @@ describe('damage-stage bursts (render/fx.ts)', () => {
     fx.armorDebrisBurst(at, dir, 0xff5e1a, 2);
     expect([debris(), sparks()]).toEqual([6, 34 + 46]);
     fx.armorDebrisBurst(at, dir, 0xff5e1a, 3);
+    expect([debris(), sparks()]).toEqual([6, 34 + 46 + 58]);
+  });
+
+  it('one hit from 0 to 150 % Instability sheds the plates of both stages it crossed (BotView → Fx)', () => {
+    const { w, fx, sparks, debris } = setup();
+    const bot = w.bots[0];
+    const view = new BotView(bot, w.arena, (pos, dir, hull, stage) => fx.armorDebrisBurst(pos, dir, hull, stage));
+    view.update(bot, 1, 1 / 60, () => bot.pos);
+    bot.instability = 150;
+    view.update(bot, 1, 1 / 60, () => bot.pos);
     expect([debris(), sparks()]).toEqual([6, 34 + 46 + 58]);
   });
 });

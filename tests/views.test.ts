@@ -99,7 +99,7 @@ describe('bot views (botview-dispose-leak)', () => {
     for (let i = 0; i < 10; i++) views.update(0, 1 / 60);
     expect(views.get(id)).toBe(view);
     expect(geoDispose).not.toHaveBeenCalled();
-    expect(shear).toHaveBeenCalledTimes(1); // the 0 → 100 % crossing, once
+    expect(shear.mock.calls.map((c) => c[3])).toEqual([1, 2]); // the jump to 120 % crosses 50 and 100 %: each once
   });
 
   it('a view built for an already damaged bot shows its stage without bursting the plates again', () => {

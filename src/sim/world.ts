@@ -36,7 +36,7 @@ import {
 } from './heat';
 import { copyIntent, neutralIntent, type BotIntent } from './intent';
 import { resetMace, updateMaceHead, updateMaceInput } from './mace';
-import { applyControl, canQuickBoost, clampSpeed, integrate, type Edges } from './movement';
+import { applyControl, bufferBoost, canQuickBoost, clampSpeed, integrate, type Edges } from './movement';
 import { defaultTuning, type Tuning } from './tuning';
 
 /** Everything needed to rewind the simulation (rollback, reconciliation, replays). */
@@ -322,6 +322,8 @@ export class World {
     // A quick-boost that will really fire (pressed now, or a press waiting out the cooldown) leaves the rail the
     // same way (a dodge, below, is unbound).
     const boostOff = (boost || bot.boostQueue > 0) && canQuickBoost(bot);
+    // On a rail applyControl is skipped, so a press during the cooldown is buffered here.
+    if (boost && !boostOff && bot.rail.id >= 0) bufferBoost(this, bot);
     if (bot.rail.id >= 0 && ((dodge && bot.dodgeCooldown <= 0 && thrustersOnline(bot)) || boostOff)) {
       if (jet) {
         railJumpOff(this, bot, intent.move);
