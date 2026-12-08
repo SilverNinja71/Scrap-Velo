@@ -38,6 +38,8 @@ export interface BotMaterials {
   dark: MeshStandardMaterial;
   /** The visor: the paint's glow colour at focal luminance (it blooms), recoloured by BotView for hit-stun and overheat. */
   glow: MeshBasicMaterial;
+  /** Trim in the paint's glow colour (light strips, shield rims, blade edges): an accent, it glows but never blooms. */
+  accent: MeshBasicMaterial;
   /** Plasma orange (reactors, furnaces, afterburners): an accent that never blooms until BotView lights the exposed core. */
   hot: MeshBasicMaterial;
   /** Coolant cyan (pipes, coils, intake rings): an accent, it glows but never blooms. */
@@ -71,6 +73,7 @@ export function createBotMaterials(paint: PaintScheme): BotMaterials {
     chrome: metal(PALETTE.starkWhite, { metalness: 0.95, roughness: 0.2 }),
     dark: metal(PALETTE.charcoal, { metalness: 0.85, roughness: 0.4 }),
     glow: basic(paint.glow, GLOW_LUM.focal),
+    accent: basic(paint.glow, GLOW_LUM.accent),
     hot: basic(HOT_COLOR, GLOW_LUM.accent),
     cool: basic(COOL_COLOR, GLOW_LUM.accent),
     nozzle: basic(PALETTE.heatCool, GLOW_LUM.focal),

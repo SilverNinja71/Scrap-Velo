@@ -13,8 +13,10 @@ import type { SocketType } from './parts';
  *   arm_r     at the right shoulder, authored with +X pointing away from the torso.
  *   arm_l     the same authoring (+X = away from the torso): the left socket is mirrored.
  * Finishes are the Matte-vs-Metal set: matte paint (primary, secondary), metal (frame, chrome, dark) and
- * emissive glow (glow = the paint scheme's accent, hot = plasma orange, cool = coolant cyan). Thruster
- * ports get a heat-coloured nozzle and plume. Budget: every combination of parts stays under 4,000
+ * emissive glow. `glow` is the visor (heads only): the paint scheme's glow colour, and with the thruster
+ * nozzles the only finish that blooms at rest. `accent` is trim in that same colour (light strips, shield
+ * rims, blade edges), `hot` plasma orange and `cool` coolant cyan: they glow but never bloom (the `hot`
+ * reactor blooms once its chest plate shears). Thruster ports get a heat-coloured nozzle and plume. Budget: every combination of parts stays under 4,000
  * triangles (tests/assembler.test.ts).
  *
  * Damage stages (Arena & Feel §2): at 50 % Instability the pauldron caps over the shoulder balls shear
@@ -25,7 +27,7 @@ import type { SocketType } from './parts';
  */
 export type V3 = readonly [number, number, number];
 export type ShapeKind = 'block' | 'wedge' | 'tube' | 'ring' | 'ball' | 'barrels' | 'slats';
-export type Finish = 'primary' | 'secondary' | 'frame' | 'chrome' | 'dark' | 'glow' | 'hot' | 'cool';
+export type Finish = 'primary' | 'secondary' | 'frame' | 'chrome' | 'dark' | 'glow' | 'accent' | 'hot' | 'cool';
 export type SpinAxis = 'x' | 'y' | 'z';
 export type Anchor = 'hip' | 'neck' | 'armL' | 'armR' | 'back';
 
@@ -304,7 +306,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       tube(0.035, 0.26, [0.08, -0.32, -0.38], 'frame', { r: ALONG_Z, n: 6 }),
       tube(0.035, 0.26, [0.16, -0.32, -0.38], 'frame', { r: ALONG_Z, n: 6 }),
       block([0.1, 0.12, 0.14], [0.12, -0.46, -0.04], 'dark'),
-      block([0.14, 0.03, 0.2], [0.12, -0.24, -0.12], 'glow'),
+      block([0.14, 0.03, 0.2], [0.12, -0.24, -0.12], 'accent'),
     ],
   },
   arml_repulsor_shield: {
@@ -313,7 +315,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.14, 0.14, 0.32], [0.12, -0.34, -0.08], 'frame'),
       tube(0.05, 0.12, [0.2, -0.32, -0.08], 'dark', { r: ALONG_X, n: 6 }),
       tube(0.32, 0.06, [0.25, -0.3, -0.12], 'primary', { r: ALONG_X, n: 6 }),
-      ring(0.3, 0.02, [0.285, -0.3, -0.12], 'glow', { r: [0, 90, 0], n: 6 }),
+      ring(0.3, 0.02, [0.285, -0.3, -0.12], 'accent', { r: [0, 90, 0], n: 6 }),
     ],
   },
   arml_vernier_claw: {
@@ -382,7 +384,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       ...shoulderJoint(),
       wedge([0.16, 0.16, 0.36], [0.12, -0.34, -0.08], 'primary', { t: [0.8, 0.8] }),
       wedge([0.03, 0.14, 0.56], [0.19, -0.32, -0.34], 'chrome', { t: [0.15, 0.3] }),
-      wedge([0.014, 0.03, 0.5], [0.19, -0.41, -0.34], 'glow', { t: [0.15, 0.3] }),
+      wedge([0.014, 0.03, 0.5], [0.19, -0.41, -0.34], 'accent', { t: [0.15, 0.3] }),
     ],
   },
   armr_ion_blaster: {

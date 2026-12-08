@@ -1,4 +1,4 @@
-import { Box3, Color, Matrix4, Mesh, MeshStandardMaterial, Scene, type BufferGeometry, type Material, type Object3D } from 'three';
+import { Box3, Color, Matrix4, Mesh, MeshStandardMaterial, Scene, Vector3, type BufferGeometry, type Material, type Object3D } from 'three';
 import { describe, expect, it } from 'vitest';
 import { cloneLoadout, partsForSocket, SOCKETS, type Loadout } from '../src/data/loadout';
 import { DEFAULT_ANCHORS, PART_SHAPES, SOCKET_ANCHOR, type Anchor } from '../src/data/partShapes';
@@ -66,7 +66,7 @@ describe('six-socket assembler (render/assembly)', () => {
     for (const p of PRESETS) expect(assembleBot(p.loadout, p.paint).triangles, p.id).toBeLessThan(4000);
   });
 
-  it('is merged, flat-shaded stylized shapes: no raw box primitives, no textures over 512 px, a few dozen draw calls', () => {
+  it('is merged stylized shapes: no raw box primitives, no textures over 512 px, a few dozen draw calls', () => {
     for (const p of PRESETS) {
       const a = assembleBot(p.loadout, p.paint);
       const ms = meshesUnder(a.root);
@@ -80,7 +80,8 @@ describe('six-socket assembler (render/assembly)', () => {
           }
         }
         if (isPlume(a, m)) continue;
-        // Faceted: non-indexed, so every triangle keeps its own face normal; nothing but position and normal.
+        // Non-indexed, nothing but position and normal: blocks, wedges and slats keep their face normals, and
+        // round shapes carry creased smooth ones (shapeKit).
         expect(m.geometry.index, m.name).toBeNull();
         expect(Object.keys(m.geometry.attributes).sort(), m.name).toEqual(['normal', 'position']);
       }
@@ -303,15 +304,67 @@ describe('heat readout bands (render/heatBands.ts)', () => {
       const m = assembleBot(p.loadout, p.paint).materials;
       expect(glowLuminance(m.glow.color), p.id).toBeCloseTo(GLOW_LUM.focal, 6);
       expect(glowLuminance(m.nozzle.color), p.id).toBeCloseTo(GLOW_LUM.focal, 6);
-      for (const g of [m.hot, m.cool, m.plume]) expect(glowLuminance(g.color), p.id).toBeLessThanOrEqual(0.9);
+      for (const g of [m.accent, m.hot, m.cool, m.plume]) expect(glowLuminance(g.color), p.id).toBeLessThanOrEqual(0.9);
       for (const [g, hex] of [
         [m.glow, p.paint.glow],
+        [m.accent, p.paint.glow],
         [m.hot, HOT_COLOR],
         [m.cool, COOL_COLOR],
         [m.nozzle, HEAT_BAND_COLOR.cool],
         [m.plume, HEAT_BAND_COLOR.cool],
       ] as const) {
         expect(hueKept(g.color, hex), p.id).toBeLessThanOrEqual(10);
+      }
+    }
+  });
+
+  it('the glow (visor) finish is on heads only; paint-glow trim elsewhere is the non-blooming accent', () => {
+    for (const [id, recipe] of Object.entries(PART_SHAPES)) {
+      if (recipe.shapes.some((sh) => sh.f === 'glow')) expect(id, id).toMatch(/^head_/);
+    }
+    expect(Object.values(PART_SHAPES).some((r) => r.shapes.some((sh) => sh.f === 'accent'))).toBe(true);
+  });
+
+  it('at rest only visors and nozzles bloom: at most 3 % of the hull on every preset (4 % for any one-part swap)', () => {
+    const a = new Vector3();
+    const b = new Vector3();
+    const c = new Vector3();
+    /** Blooming surface over solid (painted and metal) surface, at heat 0 and Instability 0. */
+    const bloomShare = (l: Loadout, paint: (typeof PRESETS)[number]['paint']) => {
+      const asm = assembleBot(l, paint);
+      asm.root.updateMatrixWorld(true);
+      let solid = 0;
+      let bloom = 0;
+      for (const mesh of meshesUnder(asm.root)) {
+        if (!mesh.visible) continue;
+        const pos = mesh.geometry.attributes.position;
+        const idx = mesh.geometry.index;
+        const n = idx ? idx.count : pos.count;
+        let area = 0;
+        for (let i = 0; i < n; i += 3) {
+          a.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+          b.fromBufferAttribute(pos, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(mesh.matrixWorld);
+          c.fromBufferAttribute(pos, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(mesh.matrixWorld);
+          area += b.sub(a).cross(c.sub(a)).length() / 2;
+        }
+        const mat = mesh.material as Material & { color: Color };
+        if (mat instanceof MeshStandardMaterial) solid += area;
+        else if (glowLuminance(mat.color) > BLOOM.threshold) bloom += area;
+      }
+      return bloom / solid;
+    };
+    for (const p of PRESETS) {
+      const share = bloomShare(p.loadout, p.paint);
+      expect(share, p.id).toBeGreaterThan(0.005); // visors and nozzles do bloom
+      expect(share, p.id).toBeLessThanOrEqual(0.03);
+    }
+    for (const p of PRESETS) {
+      for (const socket of SOCKETS) {
+        for (const part of partsForSocket(socket)) {
+          const l = cloneLoadout(p.loadout);
+          l[socket] = { part: part.id, mk: 0, evolution: null };
+          expect(bloomShare(l, p.paint), `${p.id} + ${part.id}`).toBeLessThanOrEqual(0.04);
+        }
       }
     }
   });
