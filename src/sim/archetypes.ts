@@ -33,6 +33,10 @@ export interface ArchetypeProfile {
   maceInstabilityMult: number;
   maceKnockbackMult: number;
   hitstopMult: number;
+  /** Boost-ram Instability and knockback multiplier (a loadout's mean ramDamageMultiplier). */
+  ramMult: number;
+  /** Quick-boost speed multiplier (a loadout's dash impulse per unit mass). */
+  boostMult: number;
 }
 
 export const ARCHETYPES: Record<ArchetypeId, ArchetypeProfile> = {
@@ -58,6 +62,8 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeProfile> = {
     maceInstabilityMult: 0.85,
     maceKnockbackMult: 0.9,
     hitstopMult: 0.85,
+    ramMult: 1.03,
+    boostMult: 1.27,
   },
   strider: {
     id: 'strider',
@@ -81,6 +87,8 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeProfile> = {
     maceInstabilityMult: 1,
     maceKnockbackMult: 1,
     hitstopMult: 1,
+    ramMult: 1,
+    boostMult: 1,
   },
   anvil: {
     id: 'anvil',
@@ -104,6 +112,8 @@ export const ARCHETYPES: Record<ArchetypeId, ArchetypeProfile> = {
     maceInstabilityMult: 1.3,
     maceKnockbackMult: 1.35,
     hitstopMult: 1.4,
+    ramMult: 1.28,
+    boostMult: 0.78,
   },
 };
 

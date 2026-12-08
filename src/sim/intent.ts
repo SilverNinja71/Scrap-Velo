@@ -15,19 +15,21 @@ export interface BotIntent {
   move: Vector3;
   /** Unit aim direction in world space (from the camera reticle or AI). */
   aim: Vector3;
-  /** Jump-jets (A / Space): press = burst, hold = sustained thrust. */
+  /** Jump-jets (A / Space): press = jump or air-jump burst, hold = sustained climb. */
   jet: boolean;
-  /** Thruster dash along aim (X / C). */
+  /** Quick-boost dash (B / Shift): a sharp burst in the movement direction, along aim with no stick. */
+  boost: boolean;
+  /**
+   * Unbound in Phase 1 (no input sets them; their systems stay in the sim for their tests until Phase 2
+   * replaces them): the thruster dash along aim, the magnetic grapple and its winch, the kinetic mace, the
+   * parry / EMP defence and the Air-Brake Dodge.
+   */
   dash: boolean;
-  /** Magnetic grapple (RT / right mouse): press fires, release lets go. */
   grapple: boolean;
-  /** Winch: +1 reel in (LT / Q), -1 extend (D-pad down / E). */
+  /** Winch: +1 reel in, -1 extend. */
   reel: number;
-  /** Kinetic mace (RB / left mouse): press swings, keep holding to charge. */
   mace: boolean;
-  /** Defence (LB / F): EMP Cable-Snap when tethered, otherwise Magnetic Pulse Parry. */
   defense: boolean;
-  /** Air-Brake Dodge (B / Shift). */
   dodge: boolean;
   /** Soft target lock (R3 / middle mouse). Bot id or NO_BOT; biases grapple snap. */
   lockTarget: number;
@@ -38,6 +40,7 @@ export function neutralIntent(): BotIntent {
     move: new Vector3(),
     aim: new Vector3(0, 0, -1),
     jet: false,
+    boost: false,
     dash: false,
     grapple: false,
     reel: 0,
@@ -52,6 +55,7 @@ export function copyIntent(src: BotIntent, dst: BotIntent = neutralIntent()): Bo
   dst.move.copy(src.move);
   dst.aim.copy(src.aim);
   dst.jet = src.jet;
+  dst.boost = src.boost;
   dst.dash = src.dash;
   dst.grapple = src.grapple;
   dst.reel = src.reel;
@@ -71,6 +75,7 @@ const BIT_GRAPPLE = 4;
 const BIT_MACE = 8;
 const BIT_DEFENSE = 16;
 const BIT_DODGE = 32;
+const BIT_BOOST = 64;
 
 /** Packs an intent: move xz and aim xyz are quantised to 1/1000. */
 export function packIntent(i: BotIntent): PackedIntent {
@@ -81,7 +86,8 @@ export function packIntent(i: BotIntent): PackedIntent {
     (i.grapple ? BIT_GRAPPLE : 0) |
     (i.mace ? BIT_MACE : 0) |
     (i.defense ? BIT_DEFENSE : 0) |
-    (i.dodge ? BIT_DODGE : 0);
+    (i.dodge ? BIT_DODGE : 0) |
+    (i.boost ? BIT_BOOST : 0);
   return [q(i.move.x), q(i.move.z), q(i.aim.x), q(i.aim.y), q(i.aim.z), q(i.reel), bits, i.lockTarget];
 }
 
@@ -99,6 +105,7 @@ export function unpackIntent(p: PackedIntent, dst: BotIntent = neutralIntent()):
   dst.mace = (bits & BIT_MACE) !== 0;
   dst.defense = (bits & BIT_DEFENSE) !== 0;
   dst.dodge = (bits & BIT_DODGE) !== 0;
+  dst.boost = (bits & BIT_BOOST) !== 0;
   dst.lockTarget = p[7];
   return dst;
 }

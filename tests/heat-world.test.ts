@@ -2,7 +2,7 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { mph, TICK_RATE } from '../src/sim/constants';
 import { neutralIntent, packIntent, unpackIntent } from '../src/sim/intent';
-import { makeWorld, ofType, placeBot, run } from './helpers';
+import { makeWorld, noRams, ofType, placeBot, run } from './helpers';
 
 describe('thermal loop', () => {
   it('spamming jets overheats into a 2 s stall with dead thrusters, then recovers at 40 %', () => {
@@ -141,7 +141,8 @@ describe('arena, ring-outs and determinism', () => {
 
   it('a real mace hit launches a bot through a barrier 20-25 m away, after its hit-stun has run out', () => {
     for (const dist of [20, 25]) {
-      const w = makeWorld(['strider', 'strider']); // default tuning: gravity and drag on
+      // Default tuning (gravity and drag on), rams off: the diver's body following its mace would also ram.
+      const w = makeWorld(['strider', 'strider'], noRams);
       const z = -59.7 + dist; // the barrier's face is at z = -59.7
       placeBot(w, 1, [0, 5, z]);
       placeBot(w, 0, [0, 5, z + 12], [0, 0, -mph(100)]);

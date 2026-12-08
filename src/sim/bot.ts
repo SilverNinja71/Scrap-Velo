@@ -1,7 +1,9 @@
 import { Vector3 } from 'three';
+import { cloneLoadout, loadoutStats, type Loadout } from '../data/loadout';
 import { ARCHETYPES, type ArchetypeId, type ArchetypeProfile } from './archetypes';
 import { NO_BOT } from './constants';
 import { neutralIntent, type BotIntent } from './intent';
+import { profileFromStats, weightClass } from './loadoutProfile';
 
 export type GrapplePhase = 'none' | 'flying' | 'latched';
 
@@ -120,10 +122,25 @@ export interface RailState {
   lastId: number;
 }
 
+/**
+ * What a bot is built from: a legacy archetype id (tests, Section 1 tools) or a parts loadout
+ * (data/loadout.ts), named for the HUD. Loadout bots handle by their parts (sim/loadoutProfile.ts).
+ */
+export interface LoadoutChassis {
+  name: string;
+  loadout: Loadout;
+}
+export type Chassis = ArchetypeId | LoadoutChassis;
+
 export interface Bot {
   id: number;
   team: number;
+  /** Archetype id; for a loadout bot, its weight class (the source of the unbound grapple/mace numbers). */
   archetype: ArchetypeId;
+  /** The parts this bot is assembled from, or null for an archetype bot. */
+  loadout: Loadout | null;
+  /** Handling derived from `loadout` (what profileOf returns), or null for an archetype bot. */
+  loadoutProfile: ArchetypeProfile | null;
   pos: Vector3;
   vel: Vector3;
   /** Position at the start of the last tick, for render interpolation. */
@@ -178,6 +195,12 @@ export interface Bot {
 
   jetHeld: number;
   dashCooldown: number;
+  /** Quick-boost (Shift) cooldown. */
+  boostCooldown: number;
+  /** Seconds left in the quick-boost window: less drag and gravity, and a ram bonus. */
+  boostTime: number;
+  /** After landing a boost-ram (or a boost-clash) the bot cannot ram again until this runs out. */
+  ramCooldown: number;
   dodgeCooldown: number;
   parryTimer: number;
   parryCooldown: number;
@@ -215,7 +238,12 @@ export interface Bot {
 }
 
 export function profileOf(bot: Bot): ArchetypeProfile {
-  return ARCHETYPES[bot.archetype];
+  return bot.loadoutProfile ?? ARCHETYPES[bot.archetype];
+}
+
+/** The chassis a bot was built from, for respawns and arena switches. */
+export function chassisOf(bot: Bot): Chassis {
+  return bot.loadout ? { name: profileOf(bot).displayName, loadout: bot.loadout } : bot.archetype;
 }
 
 /**
@@ -228,11 +256,23 @@ export function cableEndVel(b: Bot, out: Vector3): Vector3 {
   return b.hitstop > 0 ? out.set(0, 0, 0) : out.copy(b.vel);
 }
 
-export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
+export function createBot(id: number, chassis: Chassis, team = id): Bot {
+  let archetype: ArchetypeId;
+  let loadout: Loadout | null = null;
+  let loadoutProfile: ArchetypeProfile | null = null;
+  if (typeof chassis === 'string') archetype = chassis;
+  else {
+    loadout = cloneLoadout(chassis.loadout);
+    const stats = loadoutStats(loadout);
+    archetype = weightClass(stats.totals.mass);
+    loadoutProfile = profileFromStats(stats, chassis.name);
+  }
   return {
     id,
     team,
     archetype,
+    loadout,
+    loadoutProfile,
     pos: new Vector3(),
     vel: new Vector3(),
     prevPos: new Vector3(),
@@ -254,6 +294,9 @@ export function createBot(id: number, archetype: ArchetypeId, team = id): Bot {
     invuln: 0,
     jetHeld: 0,
     dashCooldown: 0,
+    boostCooldown: 0,
+    boostTime: 0,
+    ramCooldown: 0,
     dodgeCooldown: 0,
     parryTimer: 0,
     parryCooldown: 0,

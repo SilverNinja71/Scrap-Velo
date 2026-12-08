@@ -94,6 +94,16 @@ export function metal(color: ColorRepresentation, o: MetalOptions = {}): MeshSta
   return applyMetalFinish(mat, { ...o, metalness: o.metalness ?? 0.9, roughness: o.roughness ?? 0.3 });
 }
 
+/**
+ * Matte painted armour (Matte-vs-Metal: the paint is flat, the frame underneath is metal): low metalness and
+ * high roughness, so the paint reads as colour under any light, with the same soft knee and optional rim as
+ * metal(). Shares metal()'s two shader programs.
+ */
+export function matte(color: ColorRepresentation, o: MetalOptions = {}): MeshStandardMaterial {
+  const mat = new MeshStandardMaterial({ color, emissive: o.emissive ?? 0x000000, emissiveIntensity: o.emissiveIntensity ?? 1 });
+  return applyMetalFinish(mat, { ...o, metalness: o.metalness ?? 0.06, roughness: o.roughness ?? 0.78 });
+}
+
 /** Sets `c` to an HDR glow colour (above the bloom threshold). */
 export function glowColor(c: Color, hex: ColorRepresentation, k = GLOW): Color {
   return c.set(hex).multiplyScalar(k);

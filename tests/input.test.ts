@@ -42,8 +42,8 @@ describe('input taps (sub-frame-taps-lost-high-refresh)', () => {
     const c = makeClient();
     const dt = 1 / 240;
     for (let i = 0; i < 60; i++) c.frame(dt);
-    let dashes = 0;
-    let swings = 0;
+    let boosts = 0;
+    let jumps = 0;
     let zeroTickTaps = 0;
     const taps = 8;
     for (let k = 0; k < taps; k++) {
@@ -52,33 +52,34 @@ describe('input taps (sub-frame-taps-lost-high-refresh)', () => {
       // at 240 Hz every other frame runs no 120 Hz tick.
       for (let i = 0; i < 60 + (k % 2); i++) c.frame(dt);
       c.events.length = 0;
-      // Trackpad tap-to-click and a very fast key tap: down and up in the same gap.
-      c.key('keydown', 'KeyC');
-      c.key('keyup', 'KeyC');
-      c.mouse('mousedown', 0);
-      c.mouse('mouseup', 0);
+      // Very fast key taps: down and up in the same gap.
+      c.key('keydown', 'ShiftLeft');
+      c.key('keyup', 'ShiftLeft');
+      c.key('keydown', 'Space');
+      c.key('keyup', 'Space');
       if (c.frame(dt) === 0) zeroTickTaps++;
       for (let i = 0; i < 90; i++) c.frame(dt);
-      if (c.events.some((e) => e.type === 'jet' && e.bot === 0 && e.kind === 'dash')) dashes++;
-      if (c.events.some((e) => e.type === 'maceSwing' && e.bot === 0)) swings++;
+      if (c.events.some((e) => e.type === 'jet' && e.bot === 0 && e.kind === 'boost')) boosts++;
+      if (c.events.some((e) => e.type === 'jet' && e.bot === 0 && (e.kind === 'jump' || e.kind === 'burst'))) jumps++;
     }
     expect(zeroTickTaps).toBeGreaterThan(0);
-    expect(dashes).toBe(taps);
-    expect(swings).toBe(taps);
+    expect(boosts).toBe(taps);
+    expect(jumps).toBe(taps);
   });
 
-  it('a held press is not repeated: one swing per press, released when the key comes up', () => {
+  it('a held press is not repeated: one quick-boost per press, however long Shift is held', () => {
     const c = makeClient();
     const dt = 1 / 240;
     for (let i = 0; i < 60; i++) c.frame(dt);
     c.events.length = 0;
-    c.mouse('mousedown', 0);
+    c.key('keydown', 'ShiftLeft');
+    // Held well past the boost cooldown: still one boost.
+    for (let i = 0; i < 240; i++) c.frame(dt);
+    expect(c.sandbox.intents[0].boost).toBe(true);
+    c.key('keyup', 'ShiftLeft');
     for (let i = 0; i < 6; i++) c.frame(dt);
-    expect(c.sandbox.intents[0].mace).toBe(true);
-    c.mouse('mouseup', 0);
-    for (let i = 0; i < 6; i++) c.frame(dt);
-    expect(c.sandbox.intents[0].mace).toBe(false);
-    expect(c.events.filter((e) => e.type === 'maceSwing' && e.bot === 0)).toHaveLength(1);
+    expect(c.sandbox.intents[0].boost).toBe(false);
+    expect(c.events.filter((e) => e.type === 'jet' && e.bot === 0 && e.kind === 'boost')).toHaveLength(1);
   });
 
   it('a lock tap toggles the soft lock exactly once, even across frames that run no tick (lock latch is per frame)', () => {
@@ -87,8 +88,8 @@ describe('input taps (sub-frame-taps-lost-high-refresh)', () => {
       const dt = 1 / 240;
       for (let i = 0; i < 60 + phase; i++) c.frame(dt);
       expect(c.rig.lockTarget).toBe(NO_BOT);
-      c.key('keydown', 'KeyT');
-      c.key('keyup', 'KeyT');
+      c.key('keydown', 'Tab');
+      c.key('keyup', 'Tab');
       for (let i = 0; i < 4; i++) c.frame(dt);
       expect(c.rig.lockTarget).not.toBe(NO_BOT);
       vi.unstubAllGlobals();
@@ -127,33 +128,33 @@ describe('stuck keys (stuck-key-lil-gui-keyup)', () => {
     expect(moving(c)).toBe(false);
   });
 
-  it('losing window focus releases held keys and mouse buttons', () => {
+  it('losing window focus releases held keys', () => {
     const c = makeClient();
     c.key('keydown', 'KeyW');
-    c.mouse('mousedown', 0);
+    c.key('keydown', 'Space');
     settle(c);
     expect(moving(c)).toBe(true);
-    expect(c.sandbox.intents[0].mace).toBe(true);
+    expect(c.sandbox.intents[0].jet).toBe(true);
     c.dom.fire(c.dom.window, 'blur');
     settle(c);
     expect(moving(c)).toBe(false);
-    expect(c.sandbox.intents[0].mace).toBe(false);
+    expect(c.sandbox.intents[0].jet).toBe(false);
   });
 
-  it('hiding the tab releases held keys and mouse buttons; becoming visible does not', () => {
+  it('hiding the tab releases held keys; becoming visible does not', () => {
     const c = makeClient();
     c.key('keydown', 'KeyW');
-    c.mouse('mousedown', 2);
+    c.key('keydown', 'Space');
     settle(c);
     c.dom.fire(c.dom.document, 'visibilitychange');
     settle(c);
     expect(moving(c)).toBe(true);
-    expect(c.sandbox.intents[0].grapple).toBe(true);
+    expect(c.sandbox.intents[0].jet).toBe(true);
     c.dom.document.visibilityState = 'hidden';
     c.dom.fire(c.dom.document, 'visibilitychange');
     settle(c);
     expect(moving(c)).toBe(false);
-    expect(c.sandbox.intents[0].grapple).toBe(false);
+    expect(c.sandbox.intents[0].jet).toBe(false);
   });
 });
 
@@ -213,7 +214,7 @@ describe('browser shortcuts (ui-keys-ignore-modifiers)', () => {
     expect(c.sandbox.intents[0].move.length()).toBe(0);
   });
 
-  it('Shift is the dodge key, so Shift combinations still play, and plain keys still work', () => {
+  it('Shift is the quick-boost key, so Shift combinations still play, and plain keys still work', () => {
     const c = makeClient();
     let resets = 0;
     c.input.onUiKey('KeyR', () => resets++);
@@ -223,7 +224,24 @@ describe('browser shortcuts (ui-keys-ignore-modifiers)', () => {
     keydown(c, 'ShiftLeft', { shiftKey: true });
     keydown(c, 'KeyW', { shiftKey: true });
     settle(c);
-    expect(c.sandbox.intents[0].dodge).toBe(true);
+    expect(c.sandbox.intents[0].boost).toBe(true);
     expect(c.sandbox.intents[0].move.length()).toBeGreaterThan(0);
+  });
+});
+
+describe('Phase 1 bindings: no swinging', () => {
+  it('no key or mouse button reaches the grapple, winch, mace, parry, dash or dodge', () => {
+    const c = makeClient();
+    for (let i = 0; i < 60; i++) c.frame(1 / 60);
+    const codes = ['KeyQ', 'KeyE', 'KeyC', 'KeyF', 'KeyG', 'KeyT', 'ShiftLeft', 'Space', 'KeyW', 'ControlLeft', 'AltLeft'];
+    for (const code of codes) c.key('keydown', code);
+    for (const b of [0, 1, 2]) c.mouse('mousedown', b);
+    c.dom.fire(c.canvas, 'wheel', { deltaY: -120 });
+    for (let i = 0; i < 30; i++) c.frame(1 / 60);
+    const it = c.sandbox.intents[0];
+    expect([it.grapple, it.mace, it.defense, it.dash, it.dodge, it.reel]).toEqual([false, false, false, false, false, 0]);
+    expect(c.events.some((e) => e.type === 'grappleFire' || e.type === 'maceSwing' || e.type === 'dodge' || e.type === 'parry')).toBe(false);
+    // What is bound still works.
+    expect(it.jet && it.boost).toBe(true);
   });
 });

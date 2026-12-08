@@ -43,6 +43,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0f172a; col
 .hud-heat-label.flash { animation: flash 0.3s steps(2) infinite; color: var(--red); }
 .hud-heat-bar { width: 240px; height: 6px; background: #1e293b; border: 1px solid var(--line); }
 .hud-heat-fill { height: 100%; width: 0; }
+.hud-heat-fill.flicker { animation: heatFlicker 0.18s steps(3) infinite; }
 .hud-chips { display: flex; gap: 6px; margin-top: 12px; }
 .chip { padding: 3px 7px; font-size: 10px; font-weight: 700; letter-spacing: 0.14em; color: #64748b; background: var(--plate-solid); border: 1px solid var(--line); }
 .chip.ready { color: var(--plate-solid); background: var(--cyan); border-color: var(--cyan); }
@@ -96,6 +97,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0f172a; col
 .help td { padding: 4px 0; border-top: 1px solid #1e293b; }
 
 @keyframes flash { 50% { opacity: 0.35; } }
+@keyframes heatFlicker { 33% { opacity: 0.55; } 66% { opacity: 0.85; } }
 @keyframes critPulse { from { transform: scale(1); } to { transform: scale(1.06); } }
-@media (prefers-reduced-motion: reduce) { .hud-heat-label.flash, .hud-inst.critical { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-heat-label.flash, .hud-heat-fill.flicker, .hud-inst.critical { animation: none; } }
 .lil-gui.root { z-index: 30; }

@@ -22,9 +22,11 @@ npm run build
 
 `npm run build` writes a static site to `dist/` with `index.html` at the root. It needs no server or network, so it meets the jam's offline-review rule. It is about 685 KB in total and 169 KB gzipped for the main JS.
 
-In the sandbox, **H** shows controls, **`** opens the live tuning panel, **R** resets bots and barriers, and **1 / 2 / 3** switch your chassis to Valkyrie, Strider or Anvil. Browser shortcuts (Ctrl, Cmd or Alt plus a key) are left to the browser, so Ctrl+R still reloads.
+> **Phase 1 (Build Prompt) changed the controls.** Swinging is unbound: the grapple, winch, mace, parry, dodge and dash below have no bindings, and Shift is now the quick-boost. Bots are six-socket builds. See [phase1-thruster-toybox.md](phase1-thruster-toybox.md) for the current controls, the quick-boost, the boost-ram and the assembler. The sim code described here stays until Phase 2.
 
-In the tuning panel, **Copy tuning JSON** exports `{ tuning, archetypes, camera }`, where `camera` holds `fovMin`, `fovMax`, `baseDistance` and `lockStrength`. **Restore default tuning** resets those three in place and leaves player preferences (sensitivity, invert Y) alone. The panel's chassis dropdown follows the 1 / 2 / 3 keys.
+In the sandbox, **H** shows controls, **`** opens the live tuning panel, **R** resets bots and barriers, and **1–5** switch your build. Browser shortcuts (Ctrl, Cmd or Alt plus a key) are left to the browser, so Ctrl+R still reloads.
+
+In the tuning panel, **Copy tuning JSON** exports `{ tuning, build, camera }`, where `camera` holds `fovMin`, `fovMax`, `baseDistance` and `lockStrength`. **Restore default tuning** resets the tuning and camera in place and leaves your build and player preferences (sensitivity, invert Y) alone. The panel's preset dropdown follows the 1–5 keys.
 
 Licences: `public/THIRD_PARTY_LICENSES.txt` ships at the build root with the three.js and lil-gui MIT notices; add the notice of any new bundled dependency there. `package.json` declares MPL-2.0 to match `LICENSE`.
 
@@ -193,6 +195,8 @@ Strider hitting Strider with an uncharged swing. Impact speed here is the scored
 - **Chassis damage stages** for art: 0–49% intact, 50–99% pauldrons shear, 100–149% core exposed, 150%+ critical (sparking).
 
 ## 1.3 Controls, camera and counterplay
+
+These are the Section 1 bindings. Phase 1 unbinds everything but the thrusters, jump-jets and soft lock (see the note under Run it).
 
 | Action | Controller | Mouse & keyboard |
 |---|---|---|

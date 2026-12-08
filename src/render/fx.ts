@@ -221,6 +221,14 @@ export class Fx {
         this.burst(e.point, this.back, 88, 22, 0xffa840);
         this.ring(e.point, 4.2, e.normal, PALETTE.safetyOrange);
         break;
+      case 'jet':
+        if (e.kind === 'boost') {
+          // Quick-boost: an exhaust kick out the back, against the new heading.
+          const b = this.world.bots[e.bot];
+          this.back.copy(b.vel).normalize().negate();
+          this.burst(b.pos, this.back, 26, 11, PALETTE.heatCool, 0.45);
+        }
+        break;
       case 'wallImpact':
         this.burst(e.point, e.normal, Math.min(65, e.speedMph * 0.65), 11, 0xffd090, 0.8);
         break;

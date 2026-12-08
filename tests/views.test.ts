@@ -212,3 +212,25 @@ describe('parry flash (flash-parry-dead-code)', () => {
     expect(shown[shown.length - 1]).toBe(false);
   });
 });
+
+describe('the unbound mace stays out of sight (Phase 1: no swinging)', () => {
+  it('an idle mace shows neither its head nor its chain, and a swinging one shows both', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    run(w, 10);
+    const scene = new Scene();
+    const view = new BotView(bot);
+    view.addTo(scene);
+    const parts = view as unknown as { maceHead: Mesh; chain: Mesh };
+    expect(bot.mace.phase).toBe('idle');
+    for (let i = 0; i < 3; i++) view.update(bot, 1, DT, () => null);
+    expect(parts.maceHead.visible).toBe(false);
+    expect(parts.chain.visible).toBe(false);
+    bot.mace.phase = 'swing';
+    bot.mace.pos.copy(bot.pos).add(new Vector3(2, 0, 0));
+    view.update(bot, 1, DT, () => null);
+    expect(parts.maceHead.visible).toBe(true);
+    expect(parts.chain.visible).toBe(true);
+    view.dispose(scene);
+  });
+});

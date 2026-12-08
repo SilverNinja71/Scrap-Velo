@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mph, TICK_RATE } from '../src/sim/constants';
 import { computeHit } from '../src/sim/combat';
-import { aimAt, makeWorld, ofType, placeBot, run } from './helpers';
+import { aimAt, makeWorld, noRams, ofType, placeBot, run } from './helpers';
 
 describe('momentum damage formula', () => {
   const w = makeWorld(['strider', 'strider', 'valkyrie', 'anvil']);
@@ -60,6 +60,7 @@ describe('momentum damage formula', () => {
 /** Bot 0 flies at bot 1 at `speed` m/s and swings when in reach. */
 function diveAt(speed: number, defenderParries = false, withBystander = false) {
   const w = makeWorld(withBystander ? ['strider', 'strider', 'strider'] : ['strider', 'strider'], (t) => {
+    noRams(t); // a mace dive: the diver's body arriving after its mace would also score a ram
     t.movement.gravity = 0;
     t.movement.airDragLinear = 0;
     t.movement.airDragQuadratic = 0;

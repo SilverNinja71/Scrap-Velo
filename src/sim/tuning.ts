@@ -30,6 +30,24 @@ export interface Tuning {
     dashMinSpeedAlongAim: number;
     dashHeat: number;
     dashCooldown: number;
+    /**
+     * Quick-boost (Shift): velocity along the boost direction is raised to at least this (m/s), times the
+     * chassis boostMult. The direction is the stick (tilted up by boostClimb while Space is held), or the
+     * aim with no stick.
+     */
+    boostSpeed: number;
+    /** Heat % per quick-boost, flat (not scaled by the chassis heat ceiling): four boosts from cold stall you. */
+    boostHeat: number;
+    boostCooldown: number;
+    /** Seconds after a quick-boost with less drag and gravity, during which a ram counts as a boost-ram. */
+    boostWindow: number;
+    /** Share of the velocity across the boost direction that a quick-boost keeps (the rest snaps to it). */
+    boostKeepPerp: number;
+    /** Upward tilt of a stick boost while Space is held (0 = flat, 1 = 45°). */
+    boostClimb: number;
+    boostGravityScale: number;
+    /** Air drag and ground skid scale inside the boost window, so the burst carries in the air and on the ground. */
+    boostDragScale: number;
     /** Reduced control during hit-stun (fraction of normal air accel). */
     hitstunControl: number;
   };
@@ -150,6 +168,17 @@ export interface Tuning {
      * bounces off walls. A real launch skidding along the floor faster than that stays launched.
      */
     launchSpentRunFactor: number;
+    /**
+     * Boost-ram: two bodies touching where one drives into the other faster than this (m/s, along the
+     * contact normal) score a hit from the rammer's momentum (combat.ts resolveRamContacts).
+     */
+    ramMinSpeed: number;
+    /** Extra impact speed (mph) while the rammer's quick-boost window is open. */
+    ramBoostBonusMph: number;
+    /** After a ram or a boost-clash, the bot cannot ram again for this long (s). */
+    ramCooldown: number;
+    /** Both bots driving in at >= this share of the faster one's speed is a head-on Boost-Clash. */
+    ramClashRatio: number;
   };
   defense: {
     parryWindow: number;
@@ -222,6 +251,14 @@ export function defaultTuning(): Tuning {
       dashMinSpeedAlongAim: 24,
       dashHeat: 16,
       dashCooldown: 0.35,
+      boostSpeed: 30,
+      boostHeat: 25,
+      boostCooldown: 0.3,
+      boostWindow: 0.35,
+      boostKeepPerp: 0.6,
+      boostClimb: 0.6,
+      boostGravityScale: 0.3,
+      boostDragScale: 0.35,
       hitstunControl: 0.2,
     },
     grapple: {
@@ -284,6 +321,10 @@ export function defaultTuning(): Tuning {
       wallBounceRestitution: 0.45,
       wallBounceMinSpeed: 12,
       launchSpentRunFactor: 1.1,
+      ramMinSpeed: 12,
+      ramBoostBonusMph: 10,
+      ramCooldown: 0.3,
+      ramClashRatio: 0.6,
     },
     defense: {
       parryWindow: 0.3,

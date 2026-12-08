@@ -3,10 +3,8 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CameraRig } from '../src/render/cameraRig';
 import { Hud } from '../src/render/hud';
-import type { GrappleState } from '../src/sim/bot';
 import { NO_BOT } from '../src/sim/constants';
 import type { SimEvent } from '../src/sim/events';
-import type { GrappleTarget, GrappleTargetKind } from '../src/sim/grapple';
 import { FakeElement, allByClass, findByClass, installFakeDom, resetStats, stats } from './fakeDom';
 import { makeWorld, placeBot } from './helpers';
 
@@ -33,12 +31,10 @@ function setup() {
   for (let i = 0; i < 30; i++) rig.update(1 / 60, w, 0, w.bots[0].pos);
   const hud = new Hud(root as unknown as HTMLElement);
   const renderPos = (id: number) => w.bots[id].pos;
-  const update = (target: GrappleTarget | null = null, lock = NO_BOT, dt = 1 / 60) => hud.update(dt, w, 0, rig.camera, target, lock, renderPos);
+  const update = (lock = NO_BOT, dt = 1 / 60) => hud.update(dt, w, 0, rig.camera, lock, renderPos);
   const q = (cls: string) => findByClass(root, cls)!;
   return { dom, root, w, rig, hud, update, q };
 }
-
-const target = (kind: GrappleTargetKind, point: Vector3, bot = NO_BOT): GrappleTarget => ({ kind, point, bot, collider: -1, angle: 0 });
 
 function project(p: Vector3, camera: PerspectiveCamera): [number, number] {
   const v = p.clone().project(camera);
@@ -112,110 +108,74 @@ function drawn(el: FakeElement, selectors: string[]): { centre: [number, number]
 
 // --------------------------------------------------------------------------------------------------
 
-describe('grapple snap marker (snap-diamond-css-rotate)', () => {
-  it('the diamond is drawn centred on the projected target, still turned 45°, for every target kind', () => {
+describe('soft lock marker', () => {
+  it('is drawn centred on the locked rival, and hidden without a lock', () => {
     const s = setup();
-    const cases: [GrappleTargetKind, Vector3, number][] = [
-      ['anchor', new Vector3(3, 4, -25), NO_BOT],
-      ['surface', new Vector3(-2, 0.2, -12), NO_BOT],
-      ['bot', s.w.bots[1].pos, 1],
-    ];
-    for (const [kind, p, bot] of cases) {
-      s.update(target(kind, p, bot));
-      const snap = s.q('snap');
-      expect(snap.className).toBe(`snap ${kind}`);
-      expect(snap.style.display).toBe('');
-      const [ex, ey] = project(p, s.rig.camera);
-      expect(Math.abs(ex - W / 2) + Math.abs(ey - H / 2)).toBeGreaterThan(20); // off-centre on purpose
-      const d = drawn(snap, ['.snap', `.snap.${kind}`]);
-      expect(Math.hypot(d.centre[0] - ex, d.centre[1] - ey)).toBeLessThan(0.5);
-      expect(d.turn).toBeCloseTo(45, 6);
-    }
+    s.update(1);
+    const mark = s.q('lockmark');
+    expect(mark.style.display).toBe('');
+    const [ex, ey] = project(s.w.bots[1].pos, s.rig.camera);
+    expect(Math.abs(ex - W / 2) + Math.abs(ey - H / 2)).toBeGreaterThan(20); // off-centre on purpose
+    const d = drawn(mark, ['.lockmark']);
+    expect(Math.hypot(d.centre[0] - ex, d.centre[1] - ey)).toBeLessThan(0.5);
+    s.update(NO_BOT);
+    expect(mark.style.display).toBe('none');
   });
 });
 
-describe('LB defence chip (parry-locked-out-tethered-emp-cooldown, HUD part)', () => {
-  const lbChips = (s: ReturnType<typeof setup>) => allByClass(s.q('hud-chips'), 'chip').filter((c) => /^(PARRY|EMP)/.test(c.textContent));
+describe('Phase 1 HUD: quick-boost chip, heat bands, no swinging chips', () => {
+  const chips = (s: ReturnType<typeof setup>) => allByClass(s.q('hud-chips'), 'chip').map((c) => [c.textContent, c.classList.contains('ready')]);
 
-  it('one chip says what LB does now: a parry, with its real readiness', () => {
+  it('the only chip is BOOST, with its real readiness', () => {
     const s = setup();
     const bot = s.w.bots[0];
     s.update();
-    expect(lbChips(s).map((c) => [c.textContent, c.classList.contains('ready')])).toEqual([['PARRY', true]]);
-    bot.parryCooldown = 2.34; // after a whiff
+    expect(chips(s)).toEqual([['BOOST', true]]);
+    bot.boostTime = 0.2; // inside the boost window
     s.update();
-    expect(lbChips(s).map((c) => [c.textContent, c.classList.contains('ready')])).toEqual([['PARRY 2.3', false]]);
-    bot.parryCooldown = 0;
-    bot.parryTimer = 0.2; // window open
+    expect(chips(s)).toEqual([['BOOST ●', true]]);
+    bot.boostTime = 0;
+    bot.boostCooldown = 0.26;
     s.update();
-    expect(lbChips(s).map((c) => [c.textContent, c.classList.contains('ready')])).toEqual([['PARRY ●', true]]);
+    expect(chips(s)).toEqual([['BOOST 0.3', false]]);
+    bot.boostCooldown = 0;
+    bot.overheat = 1.2; // stalled: no boosts
+    s.update();
+    expect(chips(s)).toEqual([['BOOST', false]]);
+    // Nothing of the unbound swinging kit is on screen.
+    const text = allByClass(s.root, 'hud-status')[0].textContent;
+    expect(text).not.toMatch(/PARRY|EMP|WINCH|DODGE|COUNTER|GRAPPLE/);
+    expect(findByClass(s.root, 'snap')).toBeFalsy();
   });
 
-  it('with an enemy cable on you and the EMP ready, the chip says EMP', () => {
-    const s = setup();
-    const rival = s.w.bots[1].grapple;
-    rival.phase = 'latched';
-    rival.targetBot = 0;
-    s.update();
-    const chips = lbChips(s);
-    expect(chips.map((c) => c.textContent)).toEqual(['EMP']);
-    expect(chips[0].classList.contains('ready')).toBe(true);
-    expect(chips[0].classList.contains('emp')).toBe(true);
-  });
-
-  it('with an enemy cable on you and the EMP cooling, LB parries again, and the chip says so', () => {
+  it('the heat bar is cyan below 50 %, amber from 50 %, flickering red from 85 %, and an alarm while stalled', () => {
     const s = setup();
     const bot = s.w.bots[0];
-    const rival = s.w.bots[1].grapple;
-    rival.phase = 'latched';
-    rival.targetBot = 0;
-    bot.empCooldown = 1.26;
+    const fill = s.q('hud-heat-fill');
+    const label = s.q('hud-heat-label');
+    const read = () => [fill.style.background, fill.classList.contains('flicker'), label.textContent, label.classList.contains('flash')];
+    bot.heat = 49;
     s.update();
-    let chips = lbChips(s);
-    expect(chips.map((c) => [c.textContent, c.classList.contains('ready'), c.classList.contains('emp')])).toEqual([['PARRY', true, false]]);
-    bot.parryCooldown = 2;
+    expect(read()).toEqual(['#00e5ff', false, 'HEAT 49%', false]);
+    bot.heat = 50;
     s.update();
-    chips = lbChips(s);
-    expect(chips.map((c) => [c.textContent, c.classList.contains('ready')])).toEqual([['PARRY 2.0', false]]);
-    // The EMP comes back while the cable is still on: LB is an EMP again.
-    bot.empCooldown = 0;
+    expect(read()).toEqual(['#ffb000', false, 'HEAT 50%', false]);
+    bot.heat = 85;
     s.update();
-    expect(lbChips(s).map((c) => c.textContent)).toEqual(['EMP']);
-  });
-});
-
-describe('grapple reticle cue (grapple-press-during-cooldown-dropped, HUD part)', () => {
-  const classes = (s: ReturnType<typeof setup>) => s.q('reticle').className.split(/\s+/).filter(Boolean).sort();
-
-  it('the reticle dims while the grapple cools down, and a press made then reads "queued"', () => {
-    const s = setup();
-    const g = s.w.bots[0].grapple as GrappleState & { queued?: boolean };
-    const t = target('anchor', new Vector3(3, 4, -25));
-    s.update(t);
-    expect(classes(s)).toEqual(['anchor', 'on', 'reticle']);
-    g.cooldown = 0.15;
-    s.update(t);
-    expect(classes(s)).toEqual(['anchor', 'cooling', 'on', 'reticle']);
-    g.queued = true; // Section 2.1: the press waits for the cooldown and then fires
-    s.update(t);
-    expect(classes(s)).toEqual(['anchor', 'on', 'queued', 'reticle']);
-    g.cooldown = 0;
-    g.queued = false;
-    s.update(t);
-    expect(classes(s)).toEqual(['anchor', 'on', 'reticle']);
-    // The stylesheet words it as queued, never as blocked.
-    expect(declarations('.reticle.queued::before').content).toBe("'QUEUED'");
-    expect(css).not.toMatch(/blocked/i);
+    expect(read()).toEqual(['#ff2a2a', true, 'HEAT 85%', true]);
+    bot.heat = 40;
+    bot.overheat = 1.6;
+    s.update();
+    expect(read()).toEqual(['#ff2a2a', true, 'OVERHEAT 1.6s', true]);
+    expect(fill.style.width).toBe('100.0%');
   });
 
-  it('the reticle dims during an EMP winch stun too, with or without a target', () => {
+  it('flying through coolant calls out the vent', () => {
     const s = setup();
-    s.w.bots[0].grapple.winchStun = 1.2;
-    s.update(target('anchor', new Vector3(3, 4, -25)));
-    expect(classes(s)).toEqual(['anchor', 'cooling', 'on', 'reticle']);
-    s.update(null);
-    expect(classes(s)).toEqual(['cooling', 'reticle']);
-    expect(declarations('.reticle.cooling').opacity).toBeDefined();
+    s.update();
+    s.hud.handle({ type: 'coolantVent', bot: 0 } as SimEvent, s.w, 0);
+    s.hud.handle({ type: 'coolantVent', bot: 1 } as SimEvent, s.w, 0); // a rival's vent is not yours
+    expect(allByClass(s.root, 'callout').map((c) => c.textContent)).toEqual(['HEAT VENTED']);
   });
 });
 
@@ -225,14 +185,13 @@ describe('HUD DOM writes (hud-dom-rewrite-every-frame)', () => {
 
   it('a frame where nothing changed writes nothing to the DOM', () => {
     const s = setup();
-    const t = target('anchor', new Vector3(3, 4, -25));
-    s.update(t, 1);
+    s.update(1);
     expect(allByClass(s.root, 'botlabel')).toHaveLength(2);
     resetStats();
-    s.update(t, 1);
+    s.update(1);
     expect(writes()).toEqual(none);
     resetStats();
-    for (let i = 0; i < 10; i++) s.update(t, 1);
+    for (let i = 0; i < 10; i++) s.update(1);
     expect(writes()).toEqual(none);
   });
 

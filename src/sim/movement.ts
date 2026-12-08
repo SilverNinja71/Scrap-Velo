@@ -1,23 +1,26 @@
 import { Vector3 } from 'three';
-import { profileOf, yawOf, type Bot } from './bot';
+import { facingDir, profileOf, yawOf, type Bot } from './bot';
 import { DT, HARD_SPEED_CAP } from './constants';
 import { addHeat, thrustersOnline } from './heat';
 import type { BotIntent } from './intent';
 import type { World } from './world';
 
 /**
- * Thruster steering, jump-jets, dash, Air-Brake Dodge, gravity and drag.
+ * Thruster steering, jump-jets, the Shift quick-boost, gravity and drag (plus the unbound Phase 1 leftovers:
+ * the dash along aim and the Air-Brake Dodge, kept for their tests until Phase 2).
  * Momentum is sacred: nothing here bleeds speed quickly unless the player asks
- * for it (dodge brake) or stands on the ground with no input.
+ * for it (a quick-boost snapping to a new heading) or stands on the ground with no input.
  */
 
 const hv = new Vector3();
 const move = new Vector3();
 const desired = new Vector3();
 const tmp = new Vector3();
+const boostDir = new Vector3();
 
 export interface Edges {
   jet: boolean;
+  boost: boolean;
   dash: boolean;
   dodge: boolean;
 }
@@ -39,10 +42,12 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
 
   if (bot.grounded && bot.hitstun <= 0) {
     const maxS = p.maxGroundSpeed;
+    // The quick-boost window cuts the skid like it cuts air drag, so a burst on the ground carries too.
+    const skid = m.groundSkid * (bot.boostTime > 0 ? m.boostDragScale : 1);
     if (moveAmt < 0.05) {
       // Crisp stop at walking speed; above top speed the bot skids so landing
       // from a slingshot keeps its momentum.
-      hv.multiplyScalar(Math.exp(-(hs > maxS ? m.groundSkid : m.groundFriction) * DT));
+      hv.multiplyScalar(Math.exp(-(hs > maxS ? skid : m.groundFriction) * DT));
     } else {
       // Above top speed, steer without bleeding momentum (landing from a slingshot).
       const targetSpeed = hs > maxS ? hs : maxS * moveAmt;
@@ -52,7 +57,7 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
       const dl = tmp.length();
       if (dl > maxDv) tmp.multiplyScalar(maxDv / dl);
       hv.add(tmp);
-      if (hs > maxS) hv.multiplyScalar(Math.exp(-m.groundSkid * DT));
+      if (hs > maxS) hv.multiplyScalar(Math.exp(-skid * DT));
     }
     bot.vel.x = hv.x;
     bot.vel.z = hv.z;
@@ -91,6 +96,9 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
     }
   } else if (!intent.jet) bot.jetHeld = 0;
 
+  // Quick-boost (Shift).
+  if (pressed.boost) quickBoost(w, bot, intent, move, moveAmt);
+
   // Thruster dash along aim (dives).
   if (pressed.dash && thrustersOnline(bot) && bot.dashCooldown <= 0 && bot.hitstun <= 0) {
     bot.vel.addScaledVector(intent.aim, m.dashSpeed * p.jetMult);
@@ -118,6 +126,41 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
   }
 }
 
+/**
+ * Quick-boost dash (Build Prompt: "Shift: sharp burst in movement direction; costs 25% Heat"). The direction
+ * is the stick, tilted up while Space is held; with no stick it is the aim, so a boost at a locked rival is a
+ * boost-ram. Velocity along it is raised to boostSpeed × boostMult (never lowered: a faster bot keeps its
+ * speed), and the motion across it keeps boostKeepPerp, so the burst snaps to the new heading. Opens the
+ * boost window (less drag and gravity, boost-ram bonus). Works on the ground and in the air; not in hit-stun,
+ * not while stalled, not during its cooldown. Returns whether it fired.
+ */
+export function quickBoost(w: World, bot: Bot, intent: BotIntent, move: Vector3, moveAmt: number): boolean {
+  const m = w.tuning.movement;
+  if (bot.boostCooldown > 0 || bot.hitstun > 0 || !thrustersOnline(bot)) return false;
+  if (moveAmt > 0.2) {
+    boostDir.set(move.x, 0, move.z).normalize();
+    if (intent.jet) boostDir.setY(m.boostClimb).normalize();
+  } else {
+    boostDir.copy(intent.aim);
+    if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
+    // Standing on the ground, an aim below the horizon would only drive the bot into the floor.
+    if (bot.grounded && boostDir.y < 0) boostDir.y = 0;
+    if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
+    boostDir.normalize();
+  }
+  const along = bot.vel.dot(boostDir);
+  const speed = Math.max(along, m.boostSpeed * profileOf(bot).boostMult);
+  bot.vel.addScaledVector(boostDir, -along).multiplyScalar(m.boostKeepPerp).addScaledVector(boostDir, speed);
+  bot.boostCooldown = m.boostCooldown;
+  bot.boostTime = m.boostWindow;
+  if (boostDir.y > 0.05) bot.grounded = false;
+  bot.launched = false; // Self-propulsion ends a launch.
+  w.emit({ type: 'jet', bot: bot.id, kind: 'boost' });
+  // Heat last: a boost that tips the bar to 100 % still fires, then the stall begins.
+  addHeat(w, bot, m.boostHeat, false);
+  return true;
+}
+
 export function airBrakeDodge(w: World, bot: Bot, move: Vector3, moveAmt: number): boolean {
   const d = w.tuning.defense;
   if (bot.dodgeCooldown > 0 || !thrustersOnline(bot)) return false;
@@ -138,11 +181,13 @@ export function airBrakeDodge(w: World, bot: Bot, move: Vector3, moveAmt: number
 /** Gravity, drag, speed cap and position integration. */
 export function integrate(w: World, bot: Bot): void {
   const m = w.tuning.movement;
-  bot.vel.y -= m.gravity * DT;
+  const boosting = bot.boostTime > 0;
+  bot.vel.y -= m.gravity * (boosting ? m.boostGravityScale : 1) * DT;
   const speed = bot.vel.length();
   if (speed > 1e-6) {
     let drag = m.airDragLinear * speed + m.airDragQuadratic * speed * speed;
     if (bot.grapple.slingshot > 0) drag *= w.tuning.grapple.slingshotDragScale;
+    if (boosting) drag *= m.boostDragScale;
     const k = Math.max(0, 1 - (drag * DT) / speed);
     bot.vel.multiplyScalar(k);
   }

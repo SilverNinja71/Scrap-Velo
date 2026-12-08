@@ -118,11 +118,14 @@ export function createScene(canvasParent: HTMLElement) {
 
   // Cool sky / dark slate ground: ambient that keeps the shadow side blue-grey, not black.
   scene.add(new HemisphereLight(0xa9bfdc, 0x1e293b, 1.1));
-  // Cool back light from opposite the sun: a second, cyan-leaning edge on every silhouette.
-  const fill = new DirectionalLight(0x7cc4ff, 1.4);
-  fill.position.set(-60, 30, -50);
-  scene.add(fill);
+  // Rim light: a cool back light from opposite the key, a cyan edge on every silhouette (studio rig: PMREM
+  // environment for reflections, warm key sun with shadows, cool rim, hemisphere ambient).
+  const rimLight = new DirectionalLight(0x7cc4ff, 1.6);
+  rimLight.name = 'rimLight';
+  rimLight.position.set(-60, 30, -50);
+  scene.add(rimLight);
   const sun = new DirectionalLight(0xfff1de, 3.4);
+  sun.name = 'keyLight';
   sun.position.set(60, 90, 40);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -138,5 +141,5 @@ export function createScene(canvasParent: HTMLElement) {
   scene.add(sun);
   scene.add(sun.target);
 
-  return { renderer, scene, sun, sky };
+  return { renderer, scene, sun, rimLight, sky };
 }

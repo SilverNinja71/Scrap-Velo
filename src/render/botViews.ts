@@ -1,26 +1,25 @@
 import type { Object3D, Vector3 } from 'three';
+import type { PaintScheme } from '../data/presets';
 import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
-import { onBotModelLoaded, preloadBotModels } from './botModels';
-import { BotView, type PlateShearHook } from './botView';
+import { BotView, presetFor, type PlateShearHook } from './botView';
 
-/** One BotView per bot, kept in step with the sim (main.ts owns one). Views get the arena for wrapped cables. */
+/** Paint for bot `id`; by default the preset its weight class is named after. */
+export type PaintSource = (id: number) => PaintScheme;
+
+/**
+ * One BotView per bot, kept in step with the sim (main.ts owns one). Views get the arena for wrapped cables.
+ * A view is rebuilt when its bot's build changes (a new loadout object, archetype or paint scheme).
+ */
 export class BotViews {
   private views: BotView[] = [];
-  private unsubModels: (() => void) | null = null;
 
   constructor(
     private world: World,
     private readonly parent: Object3D,
     private readonly onPlateShear: PlateShearHook | null = null,
-  ) {
-    preloadBotModels();
-    this.unsubModels = onBotModelLoaded((arch) => {
-      for (const v of this.views) {
-        if (v && v.archetypeId === arch) v.attachGlbIfReady();
-      }
-    });
-  }
+    private readonly paintOf: PaintSource | null = null,
+  ) {}
 
   /** Rebinds to a fresh World when switching arenas, freeing previous views cleanly. */
   setWorld(world: World): void {
@@ -29,14 +28,19 @@ export class BotViews {
     this.sync();
   }
 
-  /** Builds missing views and rebuilds any whose bot changed chassis. */
+  private paint(id: number): PaintScheme {
+    return this.paintOf ? this.paintOf(id) : presetFor(this.world.bots[id]).paint;
+  }
+
+  /** Builds missing views and rebuilds any whose bot changed build. */
   sync(): void {
     const bots = this.world.bots;
     for (let i = 0; i < bots.length; i++) {
       const v = this.views[i];
-      if (v && v.archetypeId === bots[i].archetype) continue;
+      const paint = this.paint(i);
+      if (v && v.matches(bots[i], paint)) continue;
       v?.dispose(this.parent);
-      this.views[i] = new BotView(bots[i], this.world.arena, this.onPlateShear);
+      this.views[i] = new BotView(bots[i], this.world.arena, this.onPlateShear, paint);
       this.views[i].addTo(this.parent);
     }
     while (this.views.length > bots.length) {
@@ -52,8 +56,8 @@ export class BotViews {
   readonly renderPosOf = (id: number): Vector3 => this.views[id]?.renderPos ?? this.world.bots[id].pos;
 
   update(alpha: number, dt: number): void {
-    // Cheap (one id compare per bot), and catches chassis changes that do not
-    // go through main.ts's setChassis: dummies, the console, Section 2 modes.
+    // Cheap (three reference compares per bot), and catches build changes that do not
+    // go through main.ts's setChassis: dummies, the console, game modes.
     this.sync();
     const bots = this.world.bots;
     for (let i = 0; i < bots.length; i++) this.views[i].update(bots[i], alpha, dt, this.renderPosOf);
@@ -73,7 +77,5 @@ export class BotViews {
 
   destroy(): void {
     this.dispose();
-    this.unsubModels?.();
-    this.unsubModels = null;
   }
 }
