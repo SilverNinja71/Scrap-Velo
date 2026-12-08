@@ -17,6 +17,20 @@ const move = new Vector3();
 const desired = new Vector3();
 const tmp = new Vector3();
 const boostDir = new Vector3();
+const toLock = new Vector3();
+
+/**
+ * Thruster lift left at the bot's height: full up to thinAirStart below the arena's ceiling, fading to none
+ * at thinAirEnd below it. It scales the climb, the air-jump and the upward part of a boost; integrate() also
+ * caps a bot's upward speed so its own thrust cannot carry it past thinAirEnd below the ceiling. So no bot
+ * flies itself out of the top (holding Space as a cool-running build, after venting heat mid-air, or with a
+ * boost straight up); only a launch can.
+ */
+export function thinAir(w: World, bot: Bot): number {
+  const m = w.tuning.movement;
+  const band = Math.max(1e-6, m.thinAirStart - m.thinAirEnd);
+  return Math.max(0, Math.min(1, (w.arena.ceilingY - bot.pos.y - m.thinAirEnd) / band));
+}
 
 export interface Edges {
   jet: boolean;
@@ -39,11 +53,13 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
 
   hv.set(bot.vel.x, 0, bot.vel.z);
   const hs = hv.length();
+  if (bot.grounded) bot.airJumped = false;
 
   if (bot.grounded && bot.hitstun <= 0) {
     const maxS = p.maxGroundSpeed;
-    // The quick-boost window cuts the skid like it cuts air drag, so a burst on the ground carries too.
-    const skid = m.groundSkid * (bot.boostTime > 0 ? m.boostDragScale : 1);
+    // No skid through a quick-boost's window and settle: the settle (integrate) slows the burst to cruise
+    // the same way on the ground as in the air.
+    const skid = bot.boostTime > 0 || bot.boostSettling ? 0 : m.groundSkid;
     if (moveAmt < 0.05) {
       // Crisp stop at walking speed; above top speed the bot skids so landing
       // from a slingshot keeps its momentum.
@@ -72,32 +88,48 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
     }
   }
 
-  // Jump-jets.
+  // Jump-jets: a jump off the ground, then one air-jump per airtime (Master Design: "hold to ascend; tap
+  // for air-jump"). A later press in the same airtime starts the climb at once instead of bursting again.
   if (pressed.jet && thr && bot.hitstun <= 0) {
     if (bot.grounded) {
       bot.vel.y = Math.max(bot.vel.y, m.jumpSpeed * p.jetMult);
       addHeat(w, bot, m.jumpHeat);
       w.emit({ type: 'jet', bot: bot.id, kind: 'jump' });
-    } else {
-      bot.vel.y = Math.max(bot.vel.y, 0) + m.jetBurstUp * p.jetMult;
+      bot.jetHeld = 0;
+      bot.launched = false; // Self-propulsion ends a launch (sustained hover below does not).
+    } else if (!bot.airJumped) {
+      bot.vel.y = Math.max(bot.vel.y, 0) + m.jetBurstUp * p.jetMult * thinAir(w, bot);
       if (moveAmt > 0.05) bot.vel.addScaledVector(move, m.jetBurstSide * p.jetMult);
       addHeat(w, bot, m.jetBurstHeat);
       w.emit({ type: 'jet', bot: bot.id, kind: 'burst' });
-    }
-    bot.jetHeld = 0;
+      bot.airJumped = true;
+      bot.jetHeld = 0;
+      bot.launched = false;
+    } else bot.jetHeld = m.jetHoldDelay;
     bot.grounded = false;
-    bot.launched = false; // Self-propulsion ends a launch (sustained hover below does not).
   }
+  // Holding Space in the air climbs at a capped speed (thinning near the ceiling) and brakes a fall; it
+  // costs heat while it pushes. The quick-boost window owns the bot's motion: no climb inside it.
   if (intent.jet && thrustersOnline(bot) && !bot.grounded) {
     bot.jetHeld += DT;
-    if (bot.jetHeld > m.jetHoldDelay) {
-      bot.vel.y += m.jetHoldAccel * p.jetMult * control * DT;
+    if (bot.jetHeld > m.jetHoldDelay && bot.boostTime <= 0) {
+      const climb = m.jetClimbSpeed * p.jetMult * thinAir(w, bot);
+      // integrate() takes gravity off after this, leaving vy on `climb` once it is reached.
+      if (bot.vel.y < climb) bot.vel.y = Math.min(climb + m.gravity * DT, bot.vel.y + m.jetClimbAccel * p.jetMult * control * DT);
       addHeat(w, bot, m.jetHoldHeatPerSec * DT);
     }
   } else if (!intent.jet) bot.jetHeld = 0;
 
-  // Quick-boost (Shift).
-  if (pressed.boost) quickBoost(w, bot, intent, move, moveAmt);
+  // Quick-boost (Shift). A press refused only by the cooldown waits boostBuffer to fire as the cooldown ends
+  // (a fast double-tap; a press made during a hit-stop, replayed on its first free tick, while the frozen
+  // cooldown still runs).
+  if (pressed.boost) {
+    const fired = quickBoost(w, bot, intent, move, moveAmt, pressed.jet);
+    if (!fired && bot.boostCooldown > 0 && bot.hitstun <= 0 && thrustersOnline(bot)) bot.boostQueue = m.boostBuffer;
+  } else if (bot.boostQueue > 0 && bot.boostCooldown <= 0) {
+    bot.boostQueue = 0;
+    quickBoost(w, bot, intent, move, moveAmt, pressed.jet);
+  }
 
   // Thruster dash along aim (dives).
   if (pressed.dash && thrustersOnline(bot) && bot.dashCooldown <= 0 && bot.hitstun <= 0) {
@@ -127,38 +159,100 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
 }
 
 /**
- * Quick-boost dash (Build Prompt: "Shift: sharp burst in movement direction; costs 25% Heat"). The direction
- * is the stick, tilted up while Space is held; with no stick it is the aim, so a boost at a locked rival is a
- * boost-ram. Velocity along it is raised to boostSpeed × boostMult (never lowered: a faster bot keeps its
- * speed), and the motion across it keeps boostKeepPerp, so the burst snaps to the new heading. Opens the
- * boost window (less drag and gravity, boost-ram bonus). Works on the ground and in the air; not in hit-stun,
- * not while stalled, not during its cooldown. Returns whether it fired.
+ * Whether a quick-boost would fire now: off its cooldown, not in hit-stun and thrusters online (not stalled).
+ * The one readiness rule: quickBoost, World.controlBot (leaving a rail) and the HUD's BOOST chip all read it.
  */
-export function quickBoost(w: World, bot: Bot, intent: BotIntent, move: Vector3, moveAmt: number): boolean {
+export function canQuickBoost(bot: Bot): boolean {
+  return bot.boostCooldown <= 0 && bot.hitstun <= 0 && thrustersOnline(bot);
+}
+
+/**
+ * Quick-boost dash (Build Prompt: "Shift: sharp burst in movement direction; costs 25% Heat"). The direction:
+ * - Soft-locked on a rival in play within boostLockRange, with the stick neutral or within boostLockConeDeg of
+ *   the bearing to it: a lead at the rival (lockLead), so the boost is a boost-ram that connects.
+ * - Otherwise the stick, level (Space pressed on the same tick as Shift tilts it up by boostClimb; a Space
+ *   held from earlier does not, so W+Shift while hovering stays level); with no stick, the aim.
+ * Near the ceiling its upward part fades with thinAir. Velocity along it is raised to boostSpeed × boostMult
+ * (never lowered: a faster bot keeps its speed), and the motion across it keeps boostKeepPerp, so the burst
+ * snaps to the new heading. Opens the boost window (less drag and gravity, boost-ram bonus), then the settle
+ * back to cruise speed (integrate). Works on the ground and in the air; not in hit-stun, not while stalled, not
+ * during its cooldown. Returns whether it fired.
+ */
+export function quickBoost(
+  w: World,
+  bot: Bot,
+  intent: BotIntent,
+  move: Vector3,
+  moveAmt: number,
+  jetPressed = false,
+): boolean {
   const m = w.tuning.movement;
-  if (bot.boostCooldown > 0 || bot.hitstun > 0 || !thrustersOnline(bot)) return false;
-  if (moveAmt > 0.2) {
-    boostDir.set(move.x, 0, move.z).normalize();
-    if (intent.jet) boostDir.setY(m.boostClimb).normalize();
-  } else {
-    boostDir.copy(intent.aim);
-    if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
-    // Standing on the ground, an aim below the horizon would only drive the bot into the floor.
-    if (bot.grounded && boostDir.y < 0) boostDir.y = 0;
-    if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
-    boostDir.normalize();
+  if (!canQuickBoost(bot)) return false;
+  const boostSpeed = m.boostSpeed * profileOf(bot).boostMult;
+  if (!lockLead(w, bot, intent.lockTarget, move, moveAmt, boostSpeed, boostDir)) {
+    if (moveAmt > 0.2) {
+      boostDir.set(move.x, 0, move.z).normalize();
+      if (jetPressed) boostDir.setY(m.boostClimb).normalize();
+    } else {
+      boostDir.copy(intent.aim);
+      if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
+    }
   }
+  // Standing on the ground, an aim below the horizon would only drive the bot into the floor.
+  if (bot.grounded && boostDir.y < 0) boostDir.y = 0;
+  if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
+  boostDir.normalize();
   const along = bot.vel.dot(boostDir);
-  const speed = Math.max(along, m.boostSpeed * profileOf(bot).boostMult);
-  bot.vel.addScaledVector(boostDir, -along).multiplyScalar(m.boostKeepPerp).addScaledVector(boostDir, speed);
+  const speed = Math.max(along, boostSpeed);
+  bot.vel.addScaledVector(boostDir, -along).multiplyScalar(m.boostKeepPerp);
+  // Thin air near the ceiling takes the lift out of the burst: its upward part fades (to none at thinAirEnd).
+  if (boostDir.y > 0) boostDir.y *= thinAir(w, bot);
+  bot.vel.addScaledVector(boostDir, speed);
+  // (Straight up at the very top the burst is nothing; a zero boostDir ends the settle on its first tick.)
+  bot.boostDir.copy(boostDir).normalize();
   bot.boostCooldown = m.boostCooldown;
+  bot.boostQueue = 0;
   bot.boostTime = m.boostWindow;
+  bot.boostSettling = true;
   if (boostDir.y > 0.05) bot.grounded = false;
   bot.launched = false; // Self-propulsion ends a launch.
   w.emit({ type: 'jet', bot: bot.id, kind: 'boost' });
   // Heat last: a boost that tips the bar to 100 % still fires, then the stall begins.
   addHeat(w, bot, m.boostHeat, false);
   return true;
+}
+
+/**
+ * The lead for a lock-aimed quick-boost, written to `out`; false when it does not apply (no lock, the rival is
+ * out or beyond boostLockRange, or the stick points more than boostLockConeDeg off the horizontal bearing to
+ * it). It aims at where the rival will be after the flight time (dist / boostSpeed, at most 0.5 s), raised by
+ * boostLockGravComp of the fall over that time. On the ground it never points down.
+ */
+function lockLead(
+  w: World,
+  bot: Bot,
+  lockTarget: number,
+  move: Vector3,
+  moveAmt: number,
+  boostSpeed: number,
+  out: Vector3,
+): boolean {
+  const m = w.tuning.movement;
+  const tgt = lockTarget >= 0 && lockTarget !== bot.id ? w.bots[lockTarget] : undefined;
+  if (!tgt || tgt.out) return false;
+  toLock.subVectors(tgt.pos, bot.pos);
+  const dist = toLock.length();
+  if (dist < 1e-3 || dist > m.boostLockRange) return false;
+  const hl = Math.hypot(toLock.x, toLock.z);
+  // A rival straight above or below has no bearing: any stick direction counts.
+  if (moveAmt > 0.2 && hl > 1e-3) {
+    const cos = (toLock.x * move.x + toLock.z * move.z) / (hl * Math.hypot(move.x, move.z));
+    if (cos < Math.cos((m.boostLockConeDeg * Math.PI) / 180)) return false;
+  }
+  const tl = Math.min(0.5, dist / Math.max(1e-3, boostSpeed));
+  out.copy(toLock).addScaledVector(tgt.vel, tl);
+  out.y += 0.5 * m.gravity * m.boostLockGravComp * tl * tl;
+  return out.lengthSq() > 1e-6;
 }
 
 export function airBrakeDodge(w: World, bot: Bot, move: Vector3, moveAmt: number): boolean {
@@ -178,7 +272,11 @@ export function airBrakeDodge(w: World, bot: Bot, move: Vector3, moveAmt: number
   return true;
 }
 
-/** Gravity, drag, speed cap and position integration. */
+/**
+ * Gravity, drag, the boost settle, speed cap and position integration. After a quick-boost's window the bot
+ * slows along the boost's direction at boostSettle until it is down to boostCruiseOverRun × its run speed
+ * (Game Feel: "snappy without endless empty flight"); the same on the ground (no skid then) and in the air.
+ */
 export function integrate(w: World, bot: Bot): void {
   const m = w.tuning.movement;
   const boosting = bot.boostTime > 0;
@@ -190,6 +288,19 @@ export function integrate(w: World, bot: Bot): void {
     if (boosting) drag *= m.boostDragScale;
     const k = Math.max(0, 1 - (drag * DT) / speed);
     bot.vel.multiplyScalar(k);
+  }
+  if (bot.boostSettling && !boosting) {
+    const cruise = m.boostCruiseOverRun * profileOf(bot).maxGroundSpeed;
+    const along = bot.vel.dot(bot.boostDir);
+    if (along > cruise) bot.vel.addScaledVector(bot.boostDir, -Math.min(along - cruise, m.boostSettle * DT));
+    else bot.boostSettling = false;
+  }
+  // Thin air (see thinAir): unless launched, a bot rises no faster than gravity can stop by thinAirEnd below
+  // the ceiling (with gravity tuned off, it only stops there).
+  if (bot.vel.y > 0 && !bot.launched) {
+    const room = w.arena.ceilingY - m.thinAirEnd - bot.pos.y;
+    const cap = room <= 0 ? 0 : m.gravity > 0 ? Math.sqrt(2 * m.gravity * room) : Infinity;
+    if (bot.vel.y > cap) bot.vel.y = cap;
   }
   clampSpeed(bot);
   bot.pos.addScaledVector(bot.vel, DT);

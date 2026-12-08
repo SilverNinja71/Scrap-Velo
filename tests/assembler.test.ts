@@ -1,13 +1,14 @@
-import { Box3, Color, Mesh, MeshStandardMaterial, Scene, type BufferGeometry, type Material, type Object3D } from 'three';
+import { Box3, Color, Matrix4, Mesh, MeshStandardMaterial, Scene, type BufferGeometry, type Material, type Object3D } from 'three';
 import { describe, expect, it } from 'vitest';
 import { cloneLoadout, partsForSocket, SOCKETS, type Loadout } from '../src/data/loadout';
 import { DEFAULT_ANCHORS, PART_SHAPES, SOCKET_ANCHOR, type Anchor } from '../src/data/partShapes';
 import type { SocketType } from '../src/data/parts';
 import { DEFAULT_PRESET, PRESETS, presetById } from '../src/data/presets';
-import { assembleBot, type BotAssembly } from '../src/render/assembly/assembler';
+import { assembleBot, COOL_COLOR, HOT_COLOR, type BotAssembly } from '../src/render/assembly/assembler';
 import { BotView } from '../src/render/botView';
 import { HEAT_BAND_COLOR, heatBand, heatFlicker } from '../src/render/heatBands';
-import { GLOW } from '../src/render/materials';
+import { GLOW_LUM, glowLum, glowLuminance } from '../src/render/materials';
+import { BLOOM } from '../src/render/postprocessing';
 import { TICK_RATE } from '../src/sim/constants';
 import { makeWorld } from './helpers';
 
@@ -86,21 +87,32 @@ describe('six-socket assembler (render/assembly)', () => {
     }
   });
 
-  it('paints Matte-vs-Metal PBR: matte paint zones in the scheme colours over a metal frame, emissive glow', () => {
+  it('paints Matte-vs-Metal PBR in the five-colour palette: matte paint zones over a #3A414C metal frame, emissive glow', () => {
+    // Build Prompt: #3A414C, #FF5E1A, #1E6BFF, #F4F6F8, #1E2229. Master Design §5: matte armour at roughness
+    // 0.72–0.85, brushed-metal frames at metallic 0.88. Visual Direction §2: metals 0.85–0.95 / 0.18–0.40.
+    const PALETTE_HEX = [0x3a414c, 0xff5e1a, 0x1e6bff, 0xf4f6f8, 0x1e2229];
+    for (const p of PRESETS) {
+      const m = assembleBot(p.loadout, p.paint).materials;
+      for (const paint of [m.primary, m.secondary]) {
+        expect(paint).toBeInstanceOf(MeshStandardMaterial);
+        expect(paint.metalness, p.id).toBeLessThan(0.15);
+        expect(paint.roughness, p.id).toBeGreaterThanOrEqual(0.72);
+        expect(paint.roughness, p.id).toBeLessThanOrEqual(0.85);
+      }
+      expect(m.primary.color.getHex()).toBe(p.paint.primary);
+      expect(m.secondary.color.getHex()).toBe(p.paint.secondary);
+      expect(m.frame.color.getHex(), p.id).toBe(0x3a414c);
+      expect(m.frame.metalness).toBe(0.88);
+      for (const mat of [m.primary, m.secondary, m.frame, m.chrome, m.dark]) expect(PALETTE_HEX, p.id).toContain(mat.color.getHex());
+      for (const metal of [m.frame, m.chrome, m.dark]) {
+        expect(metal.metalness, p.id).toBeGreaterThanOrEqual(0.85);
+        expect(metal.metalness, p.id).toBeLessThanOrEqual(0.95);
+        expect(metal.roughness, p.id).toBeGreaterThanOrEqual(0.18);
+        expect(metal.roughness, p.id).toBeLessThanOrEqual(0.4);
+      }
+    }
     const p = presetById('ripper')!;
     const m = assembleBot(p.loadout, p.paint).materials;
-    for (const paint of [m.primary, m.secondary]) {
-      expect(paint).toBeInstanceOf(MeshStandardMaterial);
-      expect(paint.metalness).toBeLessThan(0.15);
-      expect(paint.roughness).toBeGreaterThan(0.6);
-    }
-    expect(m.primary.color.getHex()).toBe(p.paint.primary);
-    expect(m.secondary.color.getHex()).toBe(p.paint.secondary);
-    expect(m.frame.color.getHex()).toBe(p.paint.frame);
-    for (const metal of [m.frame, m.chrome, m.dark]) {
-      expect(metal.metalness).toBeGreaterThan(0.7);
-      expect(metal.roughness).toBeLessThan(0.5);
-    }
     // Glow colours are pushed past the bloom threshold; paint never is.
     expect(Math.max(m.glow.color.r, m.glow.color.g, m.glow.color.b)).toBeGreaterThan(1);
     expect(Math.max(m.primary.color.r, m.primary.color.g, m.primary.color.b)).toBeLessThanOrEqual(1);
@@ -160,7 +172,57 @@ describe('six-socket assembler (render/assembly)', () => {
   });
 });
 
+describe('spinning parts', () => {
+  it('a mirrored spinner turns the other way, so the pair stays a mirror image (Glacier\'s hover fans)', () => {
+    const p = presetById('glacier')!;
+    const w = makeWorld(['strider']);
+    w.setChassis(0, { name: p.name, loadout: p.loadout });
+    const bot = w.bots[0];
+    const scene = new Scene();
+    const view = new BotView(bot, null, null, p.paint);
+    view.addTo(scene);
+    const spinners = (view as unknown as { assembly: BotAssembly }).assembly.spinners;
+    const mirror = new Matrix4().makeScale(-1, 1, 1);
+    let pairs = 0;
+    for (let frame = 0; frame < 9; frame++) {
+      view.update(bot, 1, 1 / 60, () => null);
+      for (let i = 0; i + 1 < spinners.length; i++) {
+        const [a, b] = [spinners[i].mesh, spinners[i + 1].mesh];
+        if (a.parent !== b.parent || a.scale.x !== 1 || b.scale.x !== -1) continue;
+        a.updateMatrix();
+        b.updateMatrix();
+        const want = mirror.clone().multiply(a.matrix).elements;
+        b.matrix.elements.forEach((e, k) => expect(e).toBeCloseTo(want[k], 9));
+        if (frame === 0) pairs++;
+      }
+    }
+    expect(pairs).toBeGreaterThan(0);
+    view.dispose(scene);
+  });
+});
+
 describe('heat readout bands (render/heatBands.ts)', () => {
+  /** A Strider view, its materials and a one-tick update(). */
+  const viewOf = () => {
+    const w = makeWorld(['strider']);
+    w.setChassis(0, { name: 'Strider', loadout: DEFAULT_PRESET.loadout });
+    const bot = w.bots[0];
+    const scene = new Scene();
+    const view = new BotView(bot);
+    view.addTo(scene);
+    const asm = view.assembly;
+    const update = () => view.update(bot, 1, 1 / TICK_RATE, () => null);
+    return { bot, scene, view, asm, m: asm.materials, update };
+  };
+
+  /** `c` over the colour `hex` on its lit channels, asserting one ratio for all (the hue is kept). */
+  const hueKept = (c: Color, hex: number): number => {
+    const ref = new Color(hex);
+    const k = [c.r / ref.r, c.g / ref.g, c.b / ref.b].filter((_, i) => [ref.r, ref.g, ref.b][i] > 0.01);
+    for (const x of k) expect(x).toBeCloseTo(k[0], 6);
+    return k[0];
+  };
+
   it('cyan below 50 %, amber from 50 %, red from 85 %, dark while stalled', () => {
     expect(heatBand(0, 0)).toBe('cool');
     expect(heatBand(49.9, 0)).toBe('cool');
@@ -172,43 +234,192 @@ describe('heat readout bands (render/heatBands.ts)', () => {
     expect(heatBand(10, 0.01)).toBe('stalled');
   });
 
-  it('the red flicker stays within 0.55–1', () => {
+  it('the red flicker stays within 0.75–1, so a focal nozzle still blooms at its dimmest', () => {
+    let lo = 1;
     for (let t = 0; t < 5; t += 0.013) {
-      expect(heatFlicker(t)).toBeGreaterThanOrEqual(0.55 - 1e-9);
-      expect(heatFlicker(t)).toBeLessThanOrEqual(1 + 1e-9);
+      const f = heatFlicker(t);
+      expect(f).toBeGreaterThanOrEqual(0.75 - 1e-9);
+      expect(f).toBeLessThanOrEqual(1 + 1e-9);
+      lo = Math.min(lo, f);
     }
+    expect(lo).toBeLessThan(0.8); // it does flicker
+    expect(0.75 * GLOW_LUM.focal).toBeGreaterThanOrEqual(1.2 * BLOOM.threshold - 1e-9);
   });
 
-  it('a bot view colours its nozzles by heat band and stretches its plumes on a quick-boost', () => {
-    const w = makeWorld(['strider']);
-    w.setChassis(0, { name: 'Strider', loadout: DEFAULT_PRESET.loadout });
-    const bot = w.bots[0];
-    const scene = new Scene();
-    const view = new BotView(bot);
-    view.addTo(scene);
-    const asm = (view as unknown as { assembly: BotAssembly }).assembly;
-    const nozzle = asm.materials.nozzle.color;
-    const dt = 1 / TICK_RATE;
-    /** Nozzle colour over the band colour, per channel (the band's brightest channel is a clean ratio). */
-    const ratio = (hex: number) => {
-      const ref = new Color(hex);
-      return [nozzle.r / Math.max(ref.r, 1e-6), nozzle.g / Math.max(ref.g, 1e-6), nozzle.b / Math.max(ref.b, 1e-6)];
-    };
-    bot.heat = 20;
-    view.update(bot, 1, dt, () => null);
-    expect(ratio(HEAT_BAND_COLOR.cool)[1]).toBeCloseTo(GLOW, 3);
-    expect(asm.plumes.every((p) => !p.mesh.visible)).toBe(true);
+  it('nozzles bloom at focal luminance in every band (the red flicker dips to 0.75 of it); plumes never bloom', () => {
+    const { bot, scene, view, asm, m, update } = viewOf();
+    const lum = () => glowLuminance(m.nozzle.color);
+    for (const [heat, band] of [
+      [20, 'cool'],
+      [60, 'warm'],
+    ] as const) {
+      bot.heat = heat;
+      update();
+      hueKept(m.nozzle.color, HEAT_BAND_COLOR[band]);
+      expect(lum(), band).toBeCloseTo(GLOW_LUM.focal, 6);
+      hueKept(m.plume.color, HEAT_BAND_COLOR[band]);
+      expect(glowLuminance(m.plume.color), band).toBeCloseTo(GLOW_LUM.plume, 6);
+    }
+    expect(asm.plumes.every((p) => !p.mesh.visible)).toBe(true); // idle: no exhaust
+    bot.heat = 92;
+    let lo = Infinity;
+    let hi = 0;
+    for (let i = 0; i < 2 * TICK_RATE; i++) {
+      update();
+      hueKept(m.nozzle.color, HEAT_BAND_COLOR.hot);
+      lo = Math.min(lo, lum());
+      hi = Math.max(hi, lum());
+      expect(glowLuminance(m.plume.color)).toBeLessThanOrEqual(GLOW_LUM.plume + 1e-9);
+    }
+    expect(lo).toBeGreaterThanOrEqual(1.2 * BLOOM.threshold - 1e-9); // blooms through the flicker
+    expect(hi - lo).toBeGreaterThan(0.1 * GLOW_LUM.focal); // and visibly flickers
+    expect(Math.abs(hi / GLOW_LUM.focal - 1)).toBeLessThan(0.05); // at its peak, as bright as cyan and amber
+    // Stalled: dark, never blooming.
     bot.heat = 60;
-    view.update(bot, 1, dt, () => null);
-    expect(ratio(HEAT_BAND_COLOR.warm)[0]).toBeCloseTo(GLOW, 3);
     bot.overheat = 1;
-    view.update(bot, 1, dt, () => null);
-    expect(Math.max(nozzle.r, nozzle.g, nozzle.b)).toBeLessThan(0.5);
+    for (let i = 0; i < 20; i++) {
+      update();
+      expect(lum()).toBeLessThanOrEqual(0.9);
+    }
     bot.overheat = 0;
     bot.heat = 10;
     bot.boostTime = 0.3;
-    view.update(bot, 1, dt, () => null);
+    update();
     expect(asm.plumes.every((p) => p.mesh.visible && p.mesh.scale.y > 1.5)).toBe(true);
+    view.dispose(scene);
+  });
+
+  it('bloom roles by luminance: visor and nozzles bloom from the first frame, accents and plumes never do', () => {
+    // glowLum keeps the hue whatever the luminance, and caps the multiplier at 10 (black stays black).
+    for (const hex of [HEAT_BAND_COLOR.cool, HEAT_BAND_COLOR.warm, HEAT_BAND_COLOR.hot, HOT_COLOR, COOL_COLOR, 0xff5e1a]) {
+      const c = glowLum(new Color(), hex, GLOW_LUM.focal);
+      expect(glowLuminance(c)).toBeCloseTo(GLOW_LUM.focal, 9);
+      expect(hueKept(c, hex)).toBeLessThanOrEqual(10);
+    }
+    expect(glowLuminance(glowLum(new Color(), 0x000000, GLOW_LUM.focal))).toBe(0);
+    expect(glowLuminance(glowLum(new Color(), 0x060606, GLOW_LUM.focal))).toBeLessThan(0.02); // ×10 at most
+    for (const p of PRESETS) {
+      const m = assembleBot(p.loadout, p.paint).materials;
+      expect(glowLuminance(m.glow.color), p.id).toBeCloseTo(GLOW_LUM.focal, 6);
+      expect(glowLuminance(m.nozzle.color), p.id).toBeCloseTo(GLOW_LUM.focal, 6);
+      for (const g of [m.hot, m.cool, m.plume]) expect(glowLuminance(g.color), p.id).toBeLessThanOrEqual(0.9);
+      for (const [g, hex] of [
+        [m.glow, p.paint.glow],
+        [m.hot, HOT_COLOR],
+        [m.cool, COOL_COLOR],
+        [m.nozzle, HEAT_BAND_COLOR.cool],
+        [m.plume, HEAT_BAND_COLOR.cool],
+      ] as const) {
+        expect(hueKept(g.color, hex), p.id).toBeLessThanOrEqual(10);
+      }
+    }
+  });
+
+  it('the hit-stun visor is the brightest thing on the bot; an overheat blinks the visor amber at 8 Hz', () => {
+    const { bot, scene, view, m, update } = viewOf();
+    update();
+    expect(glowLuminance(m.glow.color)).toBeCloseTo(GLOW_LUM.focal, 6);
+    bot.hitstun = 0.4;
+    update();
+    expect(m.glow.color.r).toBeGreaterThan(5 * m.glow.color.g); // red
+    expect(glowLuminance(m.glow.color)).toBeGreaterThanOrEqual(1.3);
+    expect(glowLuminance(m.glow.color)).toBeCloseTo(GLOW_LUM.hit, 6);
+    bot.hitstun = 0;
+    bot.overheat = 1.5;
+    const seen: number[] = [];
+    for (let i = 0; i < TICK_RATE / 2; i++) {
+      update();
+      hueKept(m.glow.color, 0xffb000);
+      seen.push(glowLuminance(m.glow.color));
+    }
+    expect([...new Set(seen.map((v) => v.toFixed(6)))].sort()).toEqual([(0.2).toFixed(6), GLOW_LUM.focal.toFixed(6)]);
+    let flips = 0;
+    for (let i = 1; i < seen.length; i++) if (seen[i] !== seen[i - 1]) flips++;
+    expect(flips).toBeGreaterThanOrEqual(6); // 8 Hz: 8 half-blinks in half a second
+    expect(flips).toBeLessThanOrEqual(9);
+    view.dispose(scene);
+  });
+
+  it('the reactor is an accent until the core shows (100 %), then blooms, pulsing ±20 % about focal', () => {
+    const { bot, scene, view, m, update } = viewOf();
+    for (const inst of [0, 60]) {
+      bot.instability = inst;
+      update();
+      hueKept(m.hot.color, HOT_COLOR);
+      expect(glowLuminance(m.hot.color), `${inst}`).toBeCloseTo(GLOW_LUM.accent, 6);
+    }
+    for (const inst of [100, 150]) {
+      bot.instability = inst;
+      let lo = Infinity;
+      let hi = 0;
+      for (let i = 0; i < TICK_RATE; i++) {
+        update();
+        hueKept(m.hot.color, HOT_COLOR);
+        const l = glowLuminance(m.hot.color);
+        lo = Math.min(lo, l);
+        hi = Math.max(hi, l);
+      }
+      expect(lo, `${inst}`).toBeGreaterThanOrEqual(0.8 * GLOW_LUM.focal - 1e-9);
+      expect(lo, `${inst}`).toBeGreaterThan(BLOOM.threshold);
+      expect(hi, `${inst}`).toBeLessThanOrEqual(1.2 * GLOW_LUM.focal + 1e-9);
+      expect(hi - lo, `${inst}`).toBeGreaterThan(0.3 * GLOW_LUM.focal); // it pulses
+    }
+    view.dispose(scene);
+  });
+
+  it('hit-stop freezes the view (springs, spinners, plumes, glow clocks) and shakes it along the hit instead', () => {
+    const p = PRESETS.find((q) => assembleBot(q.loadout, q.paint).spinners.length > 0)!;
+    expect(p).toBeTruthy();
+    const w = makeWorld(['strider']);
+    w.setChassis(0, { name: p.name, loadout: p.loadout });
+    const bot = w.bots[0];
+    const scene = new Scene();
+    const view = new BotView(bot, null, null, p.paint);
+    view.addTo(scene);
+    const asm = view.assembly;
+    const dt = 1 / 60;
+    const update = (alpha = 1) => view.update(bot, alpha, dt, () => null);
+    // Turning hard on a quick-boost at red heat with an exposed core: every spring, spinner and clock is busy.
+    bot.heat = 92;
+    bot.instability = 120;
+    bot.boostTime = 0.2;
+    bot.vel.set(14, 0, -4);
+    update();
+    bot.vel.set(-10, 0, -9);
+    update();
+    const snap = () =>
+      JSON.stringify({
+        body: view.body.rotation.toArray(),
+        spin: asm.spinners.map((s) => s.mesh.quaternion.toArray()),
+        plumes: asm.plumes.map((pl) => [pl.mesh.scale.toArray(), pl.mesh.visible]),
+        glow: [asm.materials.nozzle.color, asm.materials.plume.color, asm.materials.glow.color, asm.materials.hot.color].map((c) => c.toArray()),
+      });
+    // Frozen by a ram, its launch stored along +X.
+    bot.hitstop = 0.06;
+    bot.hasPendingLaunch = true;
+    bot.pendingLaunch.set(25, 0, 0);
+    update();
+    const frozen = snap();
+    const shake: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      update(i / 4);
+      expect(snap()).toBe(frozen); // bit-identical
+      expect(view.renderPos.toArray()).toEqual(bot.pos.toArray()); // pinned, whatever alpha
+      const off = view.root.position.clone().sub(view.renderPos);
+      expect(Math.abs(off.y) + Math.abs(off.z)).toBeLessThan(1e-12); // along the hit only
+      shake.push(off.x);
+    }
+    for (const x of shake) {
+      expect(Math.abs(x)).toBeCloseTo(0.03 * (0.06 / 0.08), 9); // 2.25 cm for a 60 ms ram freeze
+    }
+    for (let i = 1; i < shake.length; i++) expect(Math.sign(shake[i])).toBe(-Math.sign(shake[i - 1])); // every frame
+    // Released: the shake stops and the view moves again.
+    bot.hitstop = 0;
+    bot.hasPendingLaunch = false;
+    update();
+    expect(view.root.position.toArray()).toEqual(view.renderPos.toArray());
+    update();
+    expect(snap()).not.toBe(frozen);
     view.dispose(scene);
   });
 });

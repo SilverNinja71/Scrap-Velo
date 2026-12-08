@@ -3,8 +3,9 @@ import { createArenaDef, type ArenaId } from '../arenas';
 import { cloneLoadout, type Loadout } from '../data/loadout';
 import { DEFAULT_PRESET, presetById, type PaintScheme } from '../data/presets';
 import { castRay, type CastHit } from '../sim/arena';
-import type { Bot } from '../sim/bot';
-import { NO_BOT, TICK_RATE } from '../sim/constants';
+import { profileOf, type Bot } from '../sim/bot';
+import { blankOutcome, computeRam } from '../sim/combat';
+import { mph, NO_BOT, TICK_RATE } from '../sim/constants';
 import { neutralIntent, type BotIntent } from '../sim/intent';
 import { World } from '../sim/world';
 
@@ -41,9 +42,13 @@ export function toBuild(spec: BuildSpec): Build {
 const DUMMY_BOOST_HEAT = 70;
 /** Seconds the 'spar' dummies keep ramming back after the player's last boost-ram on one of them. */
 const SPAR_PROVOKED = 8;
-/** How far past the player a 'spar' ram checks for deck: a full-speed ram carries a fresh bot ~30 m. */
-const SPAR_LANDING = [8, 16, 24, 32];
+/** Spacing of the deck probes along a 'spar' ram's carry (m). */
+const SPAR_PROBE_STEP = 8;
+/** Where a 'spar' dummy lines up for its ram: this far behind the player on the lane (m). */
+const SPAR_SETUP = 9;
 const DOWN = new Vector3(0, -1, 0);
+/** The eight flat directions a 'spar' dummy weighs as lanes. */
+const LANES = Array.from({ length: 8 }, (_, k) => new Vector3(Math.sin((k * Math.PI) / 4), 0, Math.cos((k * Math.PI) / 4)));
 
 export class Sandbox {
   world: World;
@@ -58,6 +63,9 @@ export class Sandbox {
   private orbit: number[] = [];
   /** Per-dummy tick of its last 'spar' boost-ram, which it drives through for a second. */
   private rammedAt: number[] = [];
+  /** Per-dummy flat direction it means to ram the player along this turn (the most deck past the player). */
+  private lane: Vector3[] = [];
+  private outcome = blankOutcome();
   /** 'spar' dummies ram back until this tick: set whenever the player boost-rams one of them. */
   private provokedUntil = -Infinity;
   private respawnAt = new Map<number, number>();
@@ -100,6 +108,7 @@ export class Sandbox {
     this.builds[b.id] = build;
     this.orbit[b.id] = b.id % 2 === 0 ? 1 : -1;
     this.rammedAt[b.id] = -Infinity;
+    this.lane[b.id] = new Vector3(0, 0, -1);
     this.spawnOf.set(b.id, spawn);
     this.intents.push(neutralIntent());
   }
@@ -109,8 +118,9 @@ export class Sandbox {
     return this.builds[id] ?? toBuild(DEFAULT_PRESET.id);
   }
 
-  paintOf(id: number): PaintScheme {
-    return this.buildOf(id).paint;
+  /** The paint BotViews draws bot `id` in; undefined for a bot the sandbox did not build (its preset's paint). */
+  paintOf(id: number): PaintScheme | undefined {
+    return this.builds[id]?.paint;
   }
 
   /** Rebuilds the player from a preset id or a build and puts it back on its spawn. */
@@ -132,10 +142,18 @@ export class Sandbox {
     this.respawnAt.delete(id);
   }
 
+  /** R: every bot back on its spawn, barriers mended, and the 'spar' dummies calmed down. */
   resetAll(): void {
     for (const b of this.world.bots) this.world.respawnBot(b.id, this.spawnOf.get(b.id));
     this.world.broken.fill(false);
     this.respawnAt.clear();
+    this.provokedUntil = -Infinity;
+    this.rammedAt.fill(-Infinity);
+  }
+
+  /** Whether the 'spar' dummies are ramming back right now (the player boost-rammed one of them lately). */
+  get provoked(): boolean {
+    return this.world.tick < this.provokedUntil;
   }
 
   setDummyInstability(v: number): void {
@@ -199,21 +217,32 @@ export class Sandbox {
       case 'spar': {
         if (player.out) break;
         // Hold an 8–14 m spacing on the deck until the player boost-rams one of the dummies; then, for a few
-        // seconds, take turns ramming back, one ram every 3 s: in its turn a dummy closes to ramming range,
-        // boost-rams once at the 1 s mark (no stick, so the boost goes along the aim, straight at the player)
-        // and drives through for a second. Sparring etiquette: no ram that would knock the player off the
-        // deck (no floor somewhere along the ~30 m past them).
+        // seconds, take turns ramming back, one ram per 3 s turn. At the start of its turn a dummy picks the
+        // lane past the player with the most deck, lines up SPAR_SETUP metres behind the player on it, and
+        // from the 1 s mark boost-rams once (no stick, so the boost goes along the aim, straight at the
+        // player), then drives through for a second. Sparring etiquette: no ram unless there is deck under the
+        // player's whole carry (ramCarry: the flight plus the skid), so a turn may pass without a ram.
         const turnLen = TICK_RATE * 3;
         const active = w.tick < this.provokedUntil && Math.floor(w.tick / turnLen) % Math.max(1, w.bots.length - 1) === id - 1;
         const phase = w.tick % turnLen;
-        if (active && phase === TICK_RATE && dist > 4 && dist < 14 && canBoost && this.landsOnDeck(player, toP)) {
+        const lane = this.lane[id];
+        if (active && phase === 0) this.bestLane(player, this.ramCarry(me, player), lane);
+        const lined = (toP.x * lane.x + toP.z * lane.z) / flat > 0.9;
+        if (active && phase >= TICK_RATE && phase < 2 * TICK_RATE && w.tick - this.rammedAt[id] >= turnLen && dist > 4 && dist < 14 && lined && canBoost && this.landsOnDeck(player, toP, this.ramCarry(me, player))) {
           it.boost = true;
           this.rammedAt[id] = w.tick;
           break;
         }
         if (!me.grounded) break;
         const driving = w.tick - this.rammedAt[id] < TICK_RATE;
-        const way = driving ? 1 : active ? (phase < TICK_RATE && dist > 9 ? 1 : 0) : dist > 14 ? 1 : dist < 8 ? -1 : 0;
+        if (active && !driving) {
+          // Line up behind the player on the lane.
+          this.probe.copy(player.pos).addScaledVector(lane, -SPAR_SETUP);
+          this.steerTo(me, it, this.probe, 0.8);
+          if (!this.groundAhead(me, it.move, 3)) it.move.set(0, 0, 0);
+          break;
+        }
+        const way = driving ? 1 : dist > 14 ? 1 : dist < 8 ? -1 : 0;
         it.move.set((toP.x / flat) * way, 0, (toP.z / flat) * way).multiplyScalar(driving ? 1 : 0.6);
         if (way !== 0 && !this.groundAhead(me, it.move, 3)) it.move.set(0, 0, 0);
         else if (!active && this.leashed(me, home, 18)) this.steerHome(me, it, home, 0.6);
@@ -230,10 +259,45 @@ export class Sandbox {
 
   /** Stick toward `home`, damped by the current velocity so it settles there instead of orbiting. */
   private steerHome(me: Bot, it: BotIntent, home: Vector3, max: number): void {
-    const x = (home.x - me.pos.x) * 0.35 - me.vel.x * 0.3;
-    const z = (home.z - me.pos.z) * 0.35 - me.vel.z * 0.3;
+    this.steerTo(me, it, home, max);
+  }
+
+  /** Stick toward `to`, damped by the current velocity so it settles there instead of orbiting. */
+  private steerTo(me: Bot, it: BotIntent, to: Vector3, max: number): void {
+    const x = (to.x - me.pos.x) * 0.35 - me.vel.x * 0.3;
+    const z = (to.z - me.pos.z) * 0.35 - me.vel.z * 0.3;
     const len = Math.hypot(x, z);
     it.move.set(x, 0, z).multiplyScalar(len > max ? max / len : 1);
+  }
+
+  /**
+   * Rough flat distance (m) `me`'s full boost-ram throws `target`, from the knockback it would deal now: the
+   * flight of the launch (lifted by launchLift, no drag) plus the skid down to the target's run speed after
+   * it lands. Measured carries are 5–10 % shorter, so the deck check errs on the safe side.
+   */
+  private ramCarry(me: Bot, target: Bot): number {
+    const t = this.world.tuning;
+    const own = t.movement.boostSpeed * profileOf(me).boostMult + mph(t.combat.ramBoostBonusMph);
+    const kb = computeRam(t, me, target, own, 0, this.outcome).knockback;
+    const lift = t.combat.launchLift;
+    const vx = kb / Math.hypot(1, lift);
+    const vy = vx * lift;
+    const flight = ((2 * vy) / t.movement.gravity) * vx;
+    const skid = Math.max(0, vx - profileOf(target).maxGroundSpeed) / t.movement.groundSkid;
+    return flight + skid;
+  }
+
+  /** Writes to `out` the one of LANES along which `target` has deck the furthest, up to `reach` metres. */
+  private bestLane(target: Bot, reach: number, out: Vector3): void {
+    let best = -1;
+    for (const dir of LANES) {
+      let d = 0;
+      while (d < reach && this.groundAhead(target, dir, Math.min(reach, d + SPAR_PROBE_STEP))) d += SPAR_PROBE_STEP;
+      if (d > best) {
+        best = d;
+        out.copy(dir);
+      }
+    }
   }
 
   /** Whether there is floor within 4 m below the point `dist` metres from `me` along flat direction `dir`. */
@@ -244,9 +308,11 @@ export class Sandbox {
     return castRay(this.world.arena, this.probe, DOWN, 5, this.world.broken, this.hit);
   }
 
-  /** Whether `target` knocked along flat direction `dir` lands on floor all the way out to a full ram's carry. */
-  private landsOnDeck(target: Bot, dir: Vector3): boolean {
-    for (const d of SPAR_LANDING) if (!this.groundAhead(target, dir, d)) return false;
+  /** Whether there is floor under `target` all the way out to `carry` metres along flat direction `dir`. */
+  private landsOnDeck(target: Bot, dir: Vector3, carry: number): boolean {
+    for (let d = SPAR_PROBE_STEP; d < carry + SPAR_PROBE_STEP; d += SPAR_PROBE_STEP) {
+      if (!this.groundAhead(target, dir, Math.min(d, carry))) return false;
+    }
     return true;
   }
 

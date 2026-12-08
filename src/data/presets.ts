@@ -32,7 +32,6 @@ const COBALT = 0x1e6bff;
 const WHITE = 0xf4f6f8;
 const CHARCOAL = 0x1e2229;
 const FRAME = 0x3a414c;
-const FRAME_LIGHT = 0x5c6472;
 const CYAN = 0x00e5ff;
 const AMBER = 0xffb000;
 const RIM_CYAN = 0x38bdf8;
@@ -79,7 +78,7 @@ export const PRESETS: readonly LoadoutPreset[] = [
       legs: 'legs_quad_fortress',
       shoulder: 'shoulder_spike_pauldron',
     }),
-    paint: { primary: CHARCOAL, secondary: ORANGE, frame: FRAME_LIGHT, glow: AMBER, rim: RIM_AMBER },
+    paint: { primary: CHARCOAL, secondary: ORANGE, frame: FRAME, glow: AMBER, rim: RIM_AMBER },
   },
   {
     id: 'ripper',

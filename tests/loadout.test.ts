@@ -3,6 +3,7 @@ import { testFloor } from '../src/arenas/scrapyardGreybox';
 import {
   cloneLoadout,
   effectiveStats,
+  loadoutKey,
   loadoutStats,
   partById,
   partsForSocket,
@@ -17,7 +18,7 @@ import { MECH_PARTS } from '../src/data/parts';
 import { DEFAULT_PRESET, PRESETS, presetById } from '../src/data/presets';
 import { ARCHETYPES, type ArchetypeProfile } from '../src/sim/archetypes';
 import { profileOf } from '../src/sim/bot';
-import { profileFromLoadout, REFERENCE, weightClass } from '../src/sim/loadoutProfile';
+import { COOL_RATE, PROFILE_BOUNDS, profileFromLoadout, REFERENCE, weightClass } from '../src/sim/loadoutProfile';
 import { defaultTuning } from '../src/sim/tuning';
 import { World } from '../src/sim/world';
 
@@ -150,6 +151,35 @@ describe('handling from parts (sim/loadoutProfile.ts)', () => {
         expect(Math.abs(p[k] * 1e4 - Math.round(p[k] * 1e4)), `${pr.id}.${k}`).toBeLessThan(1e-6);
       }
     }
+  });
+
+  it('every part combination, stock or Mk III, stays inside PROFILE_BOUNDS, with cooling held to 6–40 %/s and rail heat at 1', () => {
+    const ids = SOCKETS.map((s) => partsForSocket(s).map((p) => p.id));
+    const raw = (l: Loadout) => 16 * Math.exp(0.027 * (loadoutStats(l).totals.coolingRate - REFERENCE.coolingRate));
+    for (const mk of [0, 3] as MkLevel[]) {
+      const idx = SOCKETS.map(() => 0);
+      let builds = 0;
+      let clamped = 0;
+      for (;;) {
+        const l = {} as Loadout;
+        SOCKETS.forEach((s, i) => (l[s] = { part: ids[i][idx[i]], mk, evolution: null }));
+        const p = profileFromLoadout(l, 'x');
+        for (const k of ['coolRate', 'maxGroundSpeed', 'boostMult', 'radius'] as const) {
+          const [lo, hi] = PROFILE_BOUNDS[k];
+          if (p[k] < lo - 1e-4 || p[k] > hi + 1e-4) expect.fail(`Mk ${mk} ${loadoutKey(l)}: ${k} ${p[k]} outside ${lo}–${hi}`);
+        }
+        if (p.railHeatMult !== 1) expect.fail(`${loadoutKey(l)}: railHeatMult ${p.railHeatMult}`);
+        if (raw(l) > COOL_RATE.max) clamped++;
+        builds++;
+        let j = 0;
+        while (j < SOCKETS.length && ++idx[j] >= ids[j].length) idx[j++] = 0;
+        if (j === SOCKETS.length) break;
+      }
+      expect(builds).toBe(6 ** 6);
+      // The cooling clamp is live: some builds would otherwise cool fast enough to make boost-spam free.
+      expect(clamped, `Mk ${mk}`).toBeGreaterThan(0);
+    }
+    expect(PROFILE_BOUNDS.coolRate).toEqual([6, 40]);
   });
 
   it('Mk upgrades reach the handling: Mk III thrusters out-run stock ones', () => {

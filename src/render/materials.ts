@@ -12,8 +12,9 @@ export const RIM_CYAN = 0x38bdf8;
 export const RIM_AMBER = 0xff7a1a;
 
 /**
- * Colour multiplier for emissive focal points (visors, thruster cores, reactor cores, sparks). The
- * bloom threshold is 1.0 in linear HDR, so only colours pushed above it glow; hull paint never does.
+ * Colour multiplier for arena and effect glow (coolant rings, backdrop lights, sparks). The bloom threshold is
+ * 1.0 in linear HDR, so only colours pushed above it glow; hull paint never does. A bot's own emissive finishes
+ * are set by luminance instead (GLOW_LUM), so every hue of a role is equally bright.
  */
 export const GLOW = 2.6;
 
@@ -104,9 +105,33 @@ export function matte(color: ColorRepresentation, o: MetalOptions = {}): MeshSta
   return applyMetalFinish(mat, { ...o, metalness: o.metalness ?? 0.06, roughness: o.roughness ?? 0.78 });
 }
 
-/** Sets `c` to an HDR glow colour (above the bloom threshold). */
-export function glowColor(c: Color, hex: ColorRepresentation, k = GLOW): Color {
-  return c.set(hex).multiplyScalar(k);
+/** Luminance of a linear colour as the bloom pass measures it (Rec. 709 weights, linear sRGB). */
+export function glowLuminance(c: Color): number {
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+}
+
+/**
+ * Bloom roles for a bot's emissive finishes, as target luminance (Rec. 709, linear; the bloom threshold is
+ * 1.0). Visual Direction: only visors, thruster nozzles and exposed reactor cores bloom.
+ *   focal   visors, nozzles in every heat band, an exposed reactor: clearly over the threshold
+ *   hit     the hit-stun visor: the brightest thing on the bot for the length of the stun
+ *   plume   additive exhaust cones: glow, never bloom on their own
+ *   accent  decorative coolant and plasma trim, and a covered reactor: glow, never bloom
+ */
+export const GLOW_LUM = { focal: 1.6, hit: 2.2, plume: 0.75, accent: 0.8 } as const;
+
+/**
+ * Scales the linear colour `c` so its luminance is `lum`, keeping its hue. The multiplier is capped at `kMax`,
+ * so a near-black hue is never blown up into a white-hot one (black stays black).
+ */
+export function toLuminance(c: Color, lum: number, kMax = 10): Color {
+  const l = glowLuminance(c);
+  return c.multiplyScalar(l > 0 ? Math.min(kMax, lum / l) : 0);
+}
+
+/** Sets `c` to `hex` (linear) at luminance `lum`: the same brightness whatever the hue (see GLOW_LUM). */
+export function glowLum(c: Color, hex: ColorRepresentation, lum: number, kMax = 10): Color {
+  return toLuminance(c.set(hex), lum, kMax);
 }
 
 const corner = new Vector3();

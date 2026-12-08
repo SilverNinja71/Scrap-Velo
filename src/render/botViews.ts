@@ -4,8 +4,11 @@ import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
 import { BotView, presetFor, type PlateShearHook } from './botView';
 
-/** Paint for bot `id`; by default the preset its weight class is named after. */
-export type PaintSource = (id: number) => PaintScheme;
+/**
+ * Paint for bot `id`, or undefined for the preset its weight class is named after (also the default). Must
+ * return the same object while the build is unchanged: a new object rebuilds the view.
+ */
+export type PaintSource = (id: number) => PaintScheme | undefined;
 
 /**
  * One BotView per bot, kept in step with the sim (main.ts owns one). Views get the arena for wrapped cables.
@@ -29,7 +32,7 @@ export class BotViews {
   }
 
   private paint(id: number): PaintScheme {
-    return this.paintOf ? this.paintOf(id) : presetFor(this.world.bots[id]).paint;
+    return this.paintOf?.(id) ?? presetFor(this.world.bots[id]).paint;
   }
 
   /** Builds missing views and rebuilds any whose bot changed build. */

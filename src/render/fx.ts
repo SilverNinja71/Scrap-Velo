@@ -19,6 +19,7 @@ import {
 } from 'three';
 import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
+import { heatBand, HEAT_BAND_COLOR } from './heatBands';
 import { chamferBox, GLOW, metal } from './materials';
 import { PALETTE } from './palette';
 
@@ -223,10 +224,12 @@ export class Fx {
         break;
       case 'jet':
         if (e.kind === 'boost') {
-          // Quick-boost: an exhaust kick out the back, against the new heading.
+          // Quick-boost: an exhaust kick out the back, against the new heading, in the nozzles' heat band colour
+          // (the boost's own heat included). A boost that tips the bar into a stall kicks out alarm red.
           const b = this.world.bots[e.bot];
           this.back.copy(b.vel).normalize().negate();
-          this.burst(b.pos, this.back, 26, 11, PALETTE.heatCool, 0.45);
+          const band = heatBand(b.heat, b.overheat);
+          this.burst(b.pos, this.back, 26, 11, HEAT_BAND_COLOR[band === 'stalled' ? 'hot' : band], 0.45);
         }
         break;
       case 'wallImpact':

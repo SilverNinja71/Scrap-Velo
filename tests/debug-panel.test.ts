@@ -156,6 +156,23 @@ describe('tuning panel assembler and toggles (debug-panel-chassis-view-stale)', 
     expect(control('player').object.player).toBe('custom');
   });
 
+  it('picking "Custom" in the preset dropdown keeps the build as it is (it only names an edited build)', async () => {
+    const t = targets();
+    await openDebugPanel(t);
+    t.setChassis('anvil');
+    const c = control('player');
+    c.setValue('custom');
+    expect(t.setChassis).toHaveBeenCalledTimes(1); // only the switch to the Anvil
+    expect(t.sandbox.buildOf(0).preset).toBe('anvil');
+    expect(t.sandbox.world.bots[0].loadout).toEqual(presetById('anvil')!.loadout);
+    // A custom build stays custom (and keeps its parts) too.
+    control('mk').setValue(2);
+    const custom = t.sandbox.buildOf(0);
+    expect(custom.preset).toBeNull();
+    c.setValue('custom');
+    expect(t.sandbox.buildOf(0)).toBe(custom);
+  });
+
   it('the Mk slider sets every socket, and the totals and handling readouts are read-only', async () => {
     const t = targets();
     await openDebugPanel(t);

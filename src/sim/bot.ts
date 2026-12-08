@@ -194,11 +194,19 @@ export interface Bot {
   invuln: number;
 
   jetHeld: number;
+  /** The airtime's one air-jump is spent (reset on landing): later Space presses just start the climb. */
+  airJumped: boolean;
   dashCooldown: number;
   /** Quick-boost (Shift) cooldown. */
   boostCooldown: number;
-  /** Seconds left in the quick-boost window: less drag and gravity, and a ram bonus. */
+  /** A Shift press refused only by the cooldown waits this long (s) to fire as the cooldown ends. */
+  boostQueue: number;
+  /** Seconds left in the quick-boost window: less drag and gravity, no skid, and a ram bonus. */
   boostTime: number;
+  /** Unit direction of the last quick-boost, for the settle back to cruise speed after its window. */
+  boostDir: Vector3;
+  /** Still faster than cruise along boostDir after the window: slowing down (movement.ts integrate). */
+  boostSettling: boolean;
   /** After landing a boost-ram (or a boost-clash) the bot cannot ram again until this runs out. */
   ramCooldown: number;
   dodgeCooldown: number;
@@ -293,8 +301,12 @@ export function createBot(id: number, chassis: Chassis, team = id): Bot {
     hitstun: 0,
     invuln: 0,
     jetHeld: 0,
+    airJumped: false,
+    boostDir: new Vector3(),
+    boostSettling: false,
     dashCooldown: 0,
     boostCooldown: 0,
+    boostQueue: 0,
     boostTime: 0,
     ramCooldown: 0,
     dodgeCooldown: 0,

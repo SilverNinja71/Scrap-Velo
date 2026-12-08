@@ -24,7 +24,8 @@ export const KEYBOARD: KeyboardBindings = {
   right: ['KeyD', 'ArrowRight'],
   actions: {
     jet: ['Space'],
-    boost: ['ShiftLeft', 'ShiftRight'],
+    // F is a second default: five Shift taps in a row raise the Windows Sticky Keys prompt (STICKY_KEYS_HINT).
+    boost: ['ShiftLeft', 'ShiftRight', 'KeyF'],
     lock: ['Mouse1', 'Tab'],
   },
 };
@@ -65,6 +66,9 @@ export const CONTROL_HINTS: ControlHint[] = [
   { action: 'Thrusters (bank into turns)', pad: 'Left stick', kbm: 'W A S D' },
   { action: 'Camera / aim', pad: 'Right stick', kbm: 'Mouse' },
   { action: 'Jump / climb: tap to air-jump, hold to ascend', pad: 'A', kbm: 'Space' },
-  { action: 'Quick-boost dash (25% heat): ram at speed', pad: 'B', kbm: 'Shift' },
+  { action: 'Quick-boost dash (25% heat): ram at speed', pad: 'B', kbm: 'Shift / F' },
   { action: 'Soft target lock (boost with no stick to dive at it)', pad: 'R3', kbm: 'Middle mouse / Tab' },
 ];
+
+/** Shown under the controls: the quick-boost is spammed, and Shift spam raises a focus-stealing OS prompt. */
+export const STICKY_KEYS_HINT = 'Windows: if a Sticky Keys prompt appears, choose No or turn off its shortcut (or boost with F).';

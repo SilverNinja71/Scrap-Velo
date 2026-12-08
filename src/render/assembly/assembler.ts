@@ -15,7 +15,7 @@ import { SOCKETS, type Loadout } from '../../data/loadout';
 import { DEFAULT_ANCHORS, PART_SHAPES, SOCKET_ANCHOR, type Anchor, type Finish, type SpinAxis, type V3 } from '../../data/partShapes';
 import type { SocketType } from '../../data/parts';
 import type { PaintScheme } from '../../data/presets';
-import { glowColor, matte, metal } from '../materials';
+import { GLOW_LUM, glowLum, matte, metal } from '../materials';
 import { PALETTE } from '../palette';
 import { bake, mergeShapes, placement, shapeGeometry, throatGeometry, triangles } from './shapeKit';
 
@@ -36,38 +36,45 @@ export interface BotMaterials {
   frame: MeshStandardMaterial;
   chrome: MeshStandardMaterial;
   dark: MeshStandardMaterial;
-  /** Visor and accent glow: the paint's glow colour, recoloured by BotView for hit-stun and overheat. */
+  /** The visor: the paint's glow colour at focal luminance (it blooms), recoloured by BotView for hit-stun and overheat. */
   glow: MeshBasicMaterial;
-  /** Plasma orange (reactors, furnaces, afterburners); BotView pulses it once the core is exposed. */
+  /** Plasma orange (reactors, furnaces, afterburners): an accent that never blooms until BotView lights the exposed core. */
   hot: MeshBasicMaterial;
-  /** Coolant cyan (pipes, coils, intake rings). */
+  /** Coolant cyan (pipes, coils, intake rings): an accent, it glows but never blooms. */
   cool: MeshBasicMaterial;
-  /** Thruster throats, in the heat band colour (BotView). */
+  /** Thruster throats, in the heat band colour at focal luminance (BotView). */
   nozzle: MeshBasicMaterial;
+  /** Additive exhaust cones, at plume luminance: they glow, never bloom on their own. */
   plume: MeshBasicMaterial;
 }
 
 export const HOT_COLOR = 0xff6a1a;
 export const COOL_COLOR = 0x38d4ff;
 
-/** Matte paint over a metal frame (Build Prompt: Matte-vs-Metal PBR), and HDR glow for what may bloom. */
+/**
+ * Matte paint over a metal frame (Build Prompt: Matte-vs-Metal PBR), and emissive finishes at their bloom role's
+ * luminance (GLOW_LUM): only the visor and the nozzles bloom from the first frame.
+ */
 export function createBotMaterials(paint: PaintScheme): BotMaterials {
-  const basic = (hex: number) => {
+  const basic = (hex: number, lum: number) => {
     const m = new MeshBasicMaterial();
-    glowColor(m.color, hex);
+    glowLum(m.color, hex, lum);
     return m;
   };
+  const plume = new MeshBasicMaterial({ transparent: true, opacity: 0.78, blending: AdditiveBlending, depthWrite: false });
+  glowLum(plume.color, PALETTE.heatCool, GLOW_LUM.plume);
   return {
     primary: matte(paint.primary, { rim: paint.rim }),
     secondary: matte(paint.secondary, { rim: paint.rim, roughness: 0.72 }),
-    frame: metal(paint.frame, { metalness: 0.9, roughness: 0.32 }),
-    chrome: metal(0xc9d1db, { metalness: 0.95, roughness: 0.2 }),
-    dark: metal(PALETTE.charcoal, { metalness: 0.75, roughness: 0.48 }),
-    glow: basic(paint.glow),
-    hot: basic(HOT_COLOR),
-    cool: basic(COOL_COLOR),
-    nozzle: basic(PALETTE.heatCool),
-    plume: new MeshBasicMaterial({ color: PALETTE.heatCool, transparent: true, opacity: 0.78, blending: AdditiveBlending, depthWrite: false }),
+    // Brushed metal at the Master Design's metallic 0.88; every metal stays in the five-colour palette.
+    frame: metal(paint.frame, { metalness: 0.88, roughness: 0.32 }),
+    chrome: metal(PALETTE.starkWhite, { metalness: 0.95, roughness: 0.2 }),
+    dark: metal(PALETTE.charcoal, { metalness: 0.85, roughness: 0.4 }),
+    glow: basic(paint.glow, GLOW_LUM.focal),
+    hot: basic(HOT_COLOR, GLOW_LUM.accent),
+    cool: basic(COOL_COLOR, GLOW_LUM.accent),
+    nozzle: basic(PALETTE.heatCool, GLOW_LUM.focal),
+    plume,
   };
 }
 
@@ -172,7 +179,10 @@ export function assembleBot(loadout: Loadout, paint: PaintScheme, materials: Bot
           }
           mesh.castShadow = mesh.receiveShadow = SOLID.has(s.f);
           g.add(mesh);
-          spinners.push({ mesh, axis: s.spin[0], rate: s.spin[1] });
+          // The spin is applied after the mirroring scale, so a mirror copy turning about y or z must turn the
+          // other way to stay the mirror image (the arm_l socket's mirror, a parent scale, does this by itself).
+          const [axis, rate] = s.spin;
+          spinners.push({ mesh, axis, rate: mirror && axis !== 'x' ? -rate : rate });
           if (s.sh) shear[s.sh].push(mesh);
           tris += triangles(geo);
           continue;

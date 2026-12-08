@@ -219,6 +219,7 @@ export function applyLaunch(w: World, bot: Bot): void {
   // swing) makes it a projectile that breaks barriers and bounces. Light taps and clash pushes do not,
   // however many of them add up in one freeze: a fast bot they nudge keeps flying on its own speed.
   if (bot.pendingLaunchKnock) bot.launched = true;
+  endBoost(bot);
   launch.set(0, 0, 0);
   bot.hasPendingLaunch = false;
   bot.pendingLaunchHit = false;
@@ -595,12 +596,15 @@ interface RamContact {
   /** Clash: unit direction from target to attacker. Hit: launch direction. */
   dir: Vector3;
   out: HitOutcome;
+  /** Hit: the target was not frozen when the pass began, so its bump is undone (read before any ram lands). */
+  resetVel: boolean;
 }
 
 const rams: RamContact[] = [];
 const vRelRam = new Vector3();
 
-function blankOutcome(): HitOutcome {
+/** A zeroed outcome to pass to computeRam (callers that run every tick keep one). */
+export function blankOutcome(): HitOutcome {
   return { speedMph: 0, instabilityGain: 0, knockback: 0, hitstop: 0, hitstun: 0, shockwave: false };
 }
 
@@ -616,7 +620,7 @@ export function computeRam(t: Tuning, rammer: Bot, target: Bot, own: number, the
   const c = t.combat;
   const pa = profileOf(rammer);
   const pb = profileOf(target);
-  const impact = Math.max(0, theirs >= 0 ? own + c.targetSpeedCredit * theirs : own + theirs);
+  const impact = ramImpact(c, own, theirs);
   const speedMph = toMph(impact) + (rammer.boostTime > 0 ? c.ramBoostBonusMph : 0);
   const minimal = speedMph < c.minimalHitMph;
   let gain = minimal
@@ -630,7 +634,12 @@ export function computeRam(t: Tuning, rammer: Bot, target: Bot, own: number, the
   out.speedMph = speedMph;
   out.instabilityGain = gain;
   out.knockback = kb;
-  out.hitstop = Math.min(c.hitstopMax, Math.max(c.hitstopMin, (c.hitstopAt80Mph * speedMph) / 80)) * pa.hitstopMult;
+  // 20–60 ms (Game Feel: light hits 20 ms, heavy 80+ mph boost-rams 60 ms; a clash's 80 ms stays longer). A
+  // punchier build only steepens the ramp.
+  out.hitstop = Math.min(
+    c.ramHitstopMax,
+    Math.max(c.hitstopMin, ((c.hitstopAt80Mph * speedMph) / 80) * Math.sqrt(pa.hitstopMult)),
+  );
   out.hitstun = Math.min(c.hitstunMax, kb * c.hitstunPerMps);
   out.shockwave = speedMph >= c.shockwaveMph;
   return out;
@@ -654,7 +663,7 @@ function ramLaunchDirection(t: Tuning, n: Vector3, vA: Vector3, vB: Vector3, out
 function addRam(count: number, kind: 'hit' | 'clash', attacker: Bot, target: Bot, pair: BodyPair): RamContact {
   let r = rams[count];
   if (!r) {
-    r = { kind, attacker, target, met: 0, point: new Vector3(), dir: new Vector3(), out: blankOutcome() };
+    r = { kind, attacker, target, met: 0, point: new Vector3(), dir: new Vector3(), out: blankOutcome(), resetVel: false };
     rams[count] = r;
   }
   r.kind = kind;
@@ -680,10 +689,49 @@ function ramBefore(x: RamContact, y: RamContact): boolean {
  * both freeze 80 ms and bounce apart, like two maces meeting. Otherwise the faster bot rams the other:
  * computeRam's Instability, hit-stop on both, a launch along the impact and kill credit; the target's velocity
  * goes back to what it was before the bump, so the launch alone decides how it flies (as for a mace hit).
- * A bot on `ramCooldown` cannot ram (it can still be rammed); an invulnerable target is skipped.
+ * A bot on `ramCooldown`, in hit-stun or still flying from a launch (`launched`, until it lands, slows or
+ * self-propels) cannot ram, though it can still be rammed: a bot thrown into a bystander only bumps it, so a
+ * ram's Instability and kill credit always go to the bot that drove in. An invulnerable target is skipped.
  * Like the mace pass, every ram is scored before any lands, then they land in the order the bodies met
- * (ties by attacker then target id), then shockwaves go off: no outcome depends on bot ids.
+ * (ties by attacker then target id), then shockwaves go off: no outcome depends on bot ids. Whether a target's
+ * bump is undone is also decided when scoring, so it does not depend on which ram lands first.
  */
+/**
+ * The closing speed a ram scores (m/s): the rammer's own speed along the contact normal, plus
+ * targetSpeedCredit of a target driving into it, or less the speed of a target moving away.
+ */
+export function ramImpact(c: Tuning['combat'], own: number, theirs: number): number {
+  return Math.max(0, theirs >= 0 ? own + c.targetSpeedCredit * theirs : own + theirs);
+}
+
+/**
+ * Whether a bot driving in at `s` m/s along the contact normal can ram: off its ram cooldown, not in hit-stun
+ * and not launched (a thrown bot only bumps), at least ramMinSpeed, and either boosting (the window or the
+ * settle after it) or over-running: at least ramSpeedOverRun × its own top run speed. Running into a bot is
+ * only a bump.
+ */
+export function canRam(c: Tuning['combat'], bot: Bot, s: number): boolean {
+  if (bot.ramCooldown > 0 || bot.hitstun > 0 || bot.launched || s < c.ramMinSpeed) return false;
+  return bot.boostTime > 0 || bot.boostSettling || s >= c.ramSpeedOverRun * profileOf(bot).maxGroundSpeed;
+}
+
+/** A landed ram, a Boost-Clash or a launch ends a quick-boost: its window and the settle after it. */
+export function endBoost(bot: Bot): void {
+  bot.boostTime = 0;
+  bot.boostSettling = false;
+}
+
+/**
+ * Undoes a bot's bump in a Boost-Clash, as a launch does for a rammed bot: back to its pre-contact motion less
+ * the part along the contact normal `n`, so the clash push alone sends it away. Skipped for a bot an earlier
+ * clash of this tick already froze and reset (its pushes add up).
+ */
+function unbump(bot: Bot, n: Vector3, body: BodyContacts): void {
+  if (bot.hitstop > 0) return;
+  bot.vel.copy(body.velBefore[bot.id]);
+  bot.vel.addScaledVector(n, -bot.vel.dot(n));
+}
+
 export function resolveRamContacts(w: World, pairs: BodyPairs, body: BodyContacts): void {
   const t = w.tuning;
   const c = t.combat;
@@ -696,8 +744,8 @@ export function resolveRamContacts(w: World, pairs: BodyPairs, body: BodyContact
     const vB = body.velBefore[B.id];
     const sA = A.hitstop > 0 ? 0 : vA.dot(p.n);
     const sB = B.hitstop > 0 ? 0 : -vB.dot(p.n);
-    const canA = A.ramCooldown <= 0 && sA >= c.ramMinSpeed;
-    const canB = B.ramCooldown <= 0 && sB >= c.ramMinSpeed;
+    const canA = canRam(c, A, sA);
+    const canB = canRam(c, B, sB);
     if (!canA && !canB) continue;
     if (canA && canB && Math.min(sA, sB) >= c.ramClashRatio * Math.max(sA, sB)) {
       const r = addRam(count++, 'clash', A, B, p);
@@ -708,9 +756,12 @@ export function resolveRamContacts(w: World, pairs: BodyPairs, body: BodyContact
     const attacker = aRams ? A : B;
     const target = aRams ? B : A;
     if (target.invuln > 0) continue;
-    const r = addRam(count++, 'hit', attacker, target, p);
     const own = aRams ? sA : sB;
     const theirs = aRams ? sB : sA;
+    // A near-zero closing speed (catching up with a bot fleeing almost as fast) is only a bump.
+    if (ramImpact(c, own, theirs) < c.ramMinImpact) continue;
+    const r = addRam(count++, 'hit', attacker, target, p);
+    r.resetVel = target.hitstop <= 0;
     computeRam(t, attacker, target, own, theirs, r.out);
     // Normal from the rammer toward the target.
     a.copy(p.n);
@@ -731,17 +782,23 @@ export function resolveRamContacts(w: World, pairs: BodyPairs, body: BodyContact
   for (let k = 0; k < count; k++) {
     const r = rams[k];
     if (r.kind === 'clash') {
+      unbump(r.attacker, r.dir, body);
+      unbump(r.target, r.dir, body);
       clashPush(w, r.attacker, r.dir, 1);
       clashPush(w, r.target, r.dir, -1);
       r.attacker.ramCooldown = r.target.ramCooldown = c.ramCooldown;
+      endBoost(r.attacker);
+      endBoost(r.target);
       mid.addVectors(r.attacker.pos, r.target.pos).multiplyScalar(0.5);
       w.emit({ type: 'clash', a: r.attacker.id, b: r.target.id, point: mid.clone(), hitstop: c.clashHitstop, ram: true });
       continue;
     }
     // The launch replaces the bump: the target flies from its pre-contact motion plus the launch.
-    if (r.target.hitstop <= 0) r.target.vel.copy(body.velBefore[r.target.id]);
+    if (r.resetVel) r.target.vel.copy(body.velBefore[r.target.id]);
     applyHit(w, r.attacker, r.target, r.point, r.out, r.dir, 'ram');
     r.attacker.ramCooldown = c.ramCooldown;
+    endBoost(r.attacker);
+    endBoost(r.target);
   }
 
   for (let k = 0; k < count; k++) {

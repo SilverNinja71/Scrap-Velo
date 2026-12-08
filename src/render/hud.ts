@@ -1,8 +1,9 @@
 import { Vector3, type PerspectiveCamera } from 'three';
-import { CONTROL_HINTS } from '../input/bindings';
+import { CONTROL_HINTS, STICKY_KEYS_HINT } from '../input/bindings';
 import { profileOf, type Bot } from '../sim/bot';
 import { NO_BOT, toMph } from '../sim/constants';
 import type { SimEvent } from '../sim/events';
+import { canQuickBoost } from '../sim/movement';
 import type { World } from '../sim/world';
 import { heatBand, HEAT_BAND_COLOR, type HeatBand } from './heatBands';
 
@@ -140,10 +141,12 @@ export class Hud {
   private inst: El;
   private instStage: El;
   private heatFill: El;
+  /** Tick on the heat bar at 100 − boostHeat: past it, the next quick-boost stalls the thrusters. */
+  private heatNotch: El;
   private heatLabel: El;
   private speed: El;
   private speedTag: El;
-  /** Shift: the quick-boost, with its readiness. */
+  /** Shift / F: the quick-boost, with its readiness (red STALL when the next one would overheat). */
   private boost: El;
   private feed: HTMLElement;
   private arenaTag: El;
@@ -165,7 +168,9 @@ export class Hud {
     this.instStage = El.create('div', 'hud-inst-stage', status);
     const heat = el('div', 'hud-heat', status);
     this.heatLabel = El.create('div', 'hud-heat-label', heat);
-    this.heatFill = El.create('div', 'hud-heat-fill', el('div', 'hud-heat-bar', heat));
+    const heatBar = el('div', 'hud-heat-bar', heat);
+    this.heatFill = El.create('div', 'hud-heat-fill', heatBar);
+    this.heatNotch = El.create('div', 'hud-heat-notch', heatBar);
     const chipRow = el('div', 'hud-chips', status);
     this.boost = El.create('div', 'chip ready', chipRow, 'BOOST');
 
@@ -185,7 +190,8 @@ export class Hud {
     this.help.innerHTML = `<h2>Scrap-Velo · Titan Swing</h2>
       <p>Momentum is damage. Thrust, quick-boost and ram rivals at 80+ mph. Fly through coolant to vent your Heat.</p>
       <table><tr><th>Action</th><th>Mouse &amp; keyboard</th><th>Controller</th></tr>${rows}</table>
-      <p class="dim">H help · \` tuning panel &amp; assembler · R reset · 1–5 builds · M switch arena · Esc release mouse</p>`;
+      <p class="dim">H help · \` tuning panel &amp; assembler · R reset · 1–5 builds · M switch arena · Esc release mouse</p>
+      <p class="dim">${STICKY_KEYS_HINT}</p>`;
   }
 
   setArenaName(name: string): void {
@@ -259,13 +265,15 @@ export class Hud {
     if (band === 'stalled') this.heatLabel.num(bot.overheat, 1, 'OVERHEAT ', 's');
     else this.heatLabel.num(heat, 0, 'HEAT ', '%');
     this.heatLabel.toggle('flash', band === 'hot' || band === 'stalled');
+    const boostHeat = world.tuning.movement.boostHeat;
+    this.heatNotch.styleNum('left', Math.max(0, Math.min(100, 100 - boostHeat)), 1, '%');
 
     const mph = toMph(bot.vel.length());
     this.speed.num(mph, 0);
     this.speed.toggle('fast', mph >= 80);
     this.speedTag.text(bot.boostTime > 0 ? 'QUICK-BOOST' : bot.rail.id >= 0 ? 'RAIL GRIND' : bot.inForge ? 'FORGE BOOST' : '');
 
-    this.updateBoostChip(bot);
+    this.updateBoostChip(bot, boostHeat);
 
     if (lockTarget !== NO_BOT && !world.bots[lockTarget].out && this.project(renderPos(lockTarget), camera, w, h)) {
       this.lockMark.moveTo(this.px, this.py);
@@ -323,22 +331,21 @@ export class Hud {
     this.callouts.length = n;
   }
 
-  /** Shift: lit when a quick-boost would fire now, dotted while one is in its boost window. */
-  private updateBoostChip(bot: Bot): void {
+  /**
+   * Shift / F: lit exactly when a quick-boost would fire now (the sim's own rule, canQuickBoost), dotted while
+   * one is in its boost window, and grey, counting down, through a cooldown that outlasts the window (with
+   * retuned values). Outside the window, while the next boost's flat `boostHeat` would reach 100 % it turns
+   * red and pulses STALL instead: that boost still fires, then stalls the thrusters for the full overheat.
+   */
+  private updateBoostChip(bot: Bot, boostHeat: number): void {
     const b = this.boost;
-    if (bot.boostTime > 0) {
-      b.text('BOOST ●');
-      b.className('chip ready');
-    } else if (bot.overheat > 0) {
-      b.text('BOOST');
-      b.className('chip');
-    } else if (bot.boostCooldown > 0) {
-      b.num(bot.boostCooldown, 1, 'BOOST ');
-      b.className('chip');
-    } else {
-      b.text('BOOST');
-      b.className('chip ready');
-    }
+    const ready = canQuickBoost(bot);
+    const stalls = bot.boostTime <= 0 && bot.overheat <= 0 && bot.heat + boostHeat >= 100;
+    if (bot.boostTime > 0) b.text('BOOST ●');
+    else if (stalls) b.text('STALL');
+    else if (!ready && bot.boostCooldown > 0 && bot.hitstun <= 0 && bot.overheat <= 0) b.num(bot.boostCooldown, 1, 'BOOST ');
+    else b.text('BOOST');
+    b.className(stalls ? 'chip stall' : ready ? 'chip ready' : 'chip');
   }
 
   private makeLabel(): Label {

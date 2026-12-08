@@ -73,7 +73,7 @@ function setChassis(spec: BuildSpec): void {
   hud.pushFeed(`Build: ${toBuild(spec).name.toUpperCase()}`);
 }
 
-/** Switches between Orbital Scrapyard, Magnetic Turbine Towers, and Gauntlet Time Trial cleanly. */
+/** Switches cleanly between the arenas (M cycles ARENAS: the Thruster Toybox, then the Section 1 arenas). */
 function setArena(id: ArenaId): void {
   if (id === sandbox.arenaId) return;
   const showWire = arenaView.wireframeVisible;

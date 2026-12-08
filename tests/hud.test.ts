@@ -3,10 +3,11 @@ import { Vector3, type PerspectiveCamera } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CameraRig } from '../src/render/cameraRig';
 import { Hud } from '../src/render/hud';
-import { NO_BOT } from '../src/sim/constants';
+import { NO_BOT, TICK_RATE } from '../src/sim/constants';
 import type { SimEvent } from '../src/sim/events';
 import { FakeElement, allByClass, findByClass, installFakeDom, resetStats, stats } from './fakeDom';
-import { makeWorld, placeBot } from './helpers';
+import { canQuickBoost } from '../src/sim/movement';
+import { makeWorld, placeBot, run } from './helpers';
 
 const W = 1280;
 const H = 720;
@@ -148,6 +149,41 @@ describe('Phase 1 HUD: quick-boost chip, heat bands, no swinging chips', () => {
     expect(findByClass(s.root, 'snap')).toBeFalsy();
   });
 
+  it('the BOOST chip is lit exactly when Shift would fire: dark through a real cooldown, hit-stun and a stall', () => {
+    const s = setup();
+    const bot = s.w.bots[0];
+    const lit = () => chips(s)[0][1];
+    const step = (boost = false) => {
+      run(s.w, 1, (_t, i) => (i[0].boost = boost));
+      s.update();
+    };
+    run(s.w, 30); // settle on the floor
+    s.update();
+    expect(chips(s)).toEqual([['BOOST', true]]);
+    step(true);
+    expect(bot.boostTime).toBeGreaterThan(0); // a real quick-boost fired
+    let dark = 0;
+    for (let k = 0; k < TICK_RATE && !canQuickBoost(bot); k++) {
+      expect(lit()).toBe(false);
+      expect(chips(s)[0][0]).toBe('BOOST ●'); // its window outlasts the cooldown
+      dark++;
+      step();
+    }
+    expect(Math.abs(dark - s.w.tuning.movement.boostCooldown * TICK_RATE)).toBeLessThanOrEqual(2);
+    expect(lit()).toBe(true);
+    run(s.w, TICK_RATE); // let the window close too
+    bot.hitstun = 0.3;
+    s.update();
+    expect(chips(s)).toEqual([['BOOST', false]]);
+    bot.hitstun = 0;
+    // The boost that tips heat to 100 % stalls inside its own window: dark, though still dotted.
+    bot.boostTime = 0.3;
+    bot.overheat = 1.5;
+    s.update();
+    expect(chips(s)).toEqual([['BOOST ●', false]]);
+    expect(canQuickBoost(bot)).toBe(false);
+  });
+
   it('the heat bar is cyan below 50 %, amber from 50 %, flickering red from 85 %, and an alarm while stalled', () => {
     const s = setup();
     const bot = s.w.bots[0];
@@ -168,6 +204,52 @@ describe('Phase 1 HUD: quick-boost chip, heat bands, no swinging chips', () => {
     s.update();
     expect(read()).toEqual(['#ff2a2a', true, 'OVERHEAT 1.6s', true]);
     expect(fill.style.width).toBe('100.0%');
+  });
+
+  it('a notch marks 100 % − boostHeat; past it the BOOST chip pulses red STALL, outranking the grey cooldown', () => {
+    const s = setup();
+    const bot = s.w.bots[0];
+    const notch = s.q('hud-heat-notch');
+    const chip = () => allByClass(s.q('hud-chips'), 'chip')[0];
+    const read = () => [chip().textContent, chip().classList.contains('ready'), chip().classList.contains('stall')];
+    s.update();
+    expect(notch.style.left).toBe('75.0%');
+    bot.heat = 74.9;
+    s.update();
+    expect(read()).toEqual(['BOOST', true, false]);
+    bot.heat = 75; // the next boost's flat 25 % reaches 100 %: it would fire, then stall the thrusters
+    s.update();
+    expect(read()).toEqual(['STALL', false, true]);
+    // A press in a cooldown is buffered and fires as it ends, so the warning outranks the cooldown.
+    bot.boostCooldown = 0.2;
+    s.update();
+    expect(read()).toEqual(['STALL', false, true]);
+    // Below the notch, a cooldown is grey and counts down.
+    bot.heat = 50;
+    s.update();
+    expect(read()).toEqual(['BOOST 0.2', false, false]);
+    // No warning inside a boost window (that boost has fired) or once stalled (the thrusters are out).
+    bot.heat = 90;
+    bot.boostCooldown = 0;
+    bot.boostTime = 0.2;
+    s.update();
+    expect(read()).toEqual(['BOOST ●', true, false]);
+    bot.boostTime = 0;
+    bot.overheat = 1;
+    s.update();
+    expect(read()).toEqual(['BOOST', false, false]);
+    // A retuned boost cost (tuning panel) moves the notch and the warning with it.
+    bot.overheat = 0;
+    bot.heat = 70;
+    s.w.tuning.movement.boostHeat = 40;
+    s.update();
+    expect(notch.style.left).toBe('60.0%');
+    expect(read()).toEqual(['STALL', false, true]);
+    // Red, pulsing; still red but steady under reduced motion.
+    // (declarations() folds in the reduced-motion block, which only drops the animation.)
+    expect(declarations('.chip.stall').background).toBe('var(--red)');
+    expect(css).toMatch(/\n\.chip\.stall \{[^}]*animation: flash 0\.3s steps\(2\) infinite/);
+    expect(css).toMatch(/prefers-reduced-motion[^{]*\{[^}]*\.chip\.stall[^}]*animation: none/);
   });
 
   it('flying through coolant calls out the vent', () => {

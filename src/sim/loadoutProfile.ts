@@ -15,13 +15,29 @@ import { ARCHETYPES, type ArchetypeId, type ArchetypeProfile } from './archetype
  *   twr        = (thrust / mass) / 0.5       → top run speed 16 · twr^0.25, accel ^0.3, air control ^0.4, jets ^0.15
  *   dashRatio  = (dash / mass) / (29 / 96)   → quick-boost speed ^0.3
  *   heatCap    = heatCapacity / 51           → heat gained ^-0.8 (a bigger ceiling fills slower)
- *   cooling    = coolingRate − 14            → passive cooling 16 · e^(0.027 · cooling) %/s (never negative)
+ *   cooling    = coolingRate − 14            → passive cooling 16 · e^(0.027 · cooling) %/s, held to COOL_RATE
+ *                                               (6–40 %/s: at 66 %/s a Mk III build would make boost-spam free)
  *   ramMult    = mean ramDamageMultiplier    → boost-ram Instability and knockback, hit-stop ^1.5
  *
- * Fields the unbound grapple and mace still read come from the weight-class archetype (Phase 2 removes them).
+ * Rail heat is the same for every build (railHeatMult 1), so a part swap across a weight-class line never
+ * silently changes it. Fields the unbound grapple and mace still read come from the weight-class archetype
+ * (Phase 2 removes them). The ratio clamps (0.25–4) bound every other number; PROFILE_BOUNDS lists them.
  * Every derived number is rounded to 1e-4 so peers on different engines build bit-identical profiles.
  */
 export const REFERENCE = { mass: 96, thrustPower: 48, dashImpulse: 29, heatCapacity: 51, coolingRate: 14 } as const;
+
+/** Passive cooling bounds (%/s). */
+export const COOL_RATE = { min: 6, max: 40 } as const;
+
+const RATIO = { min: 0.25, max: 4 } as const;
+
+/** The envelope every parts build stays inside, whatever its parts and Mk levels (tests/loadout.test.ts). */
+export const PROFILE_BOUNDS = {
+  coolRate: [COOL_RATE.min, COOL_RATE.max],
+  maxGroundSpeed: [16 * Math.pow(RATIO.min, 0.25), 16 * Math.pow(RATIO.max, 0.25)],
+  boostMult: [Math.pow(RATIO.min, 0.3), Math.pow(RATIO.max, 0.3)],
+  radius: [1.05 * Math.pow(RATIO.min, 0.4), 1.05 * Math.pow(RATIO.max, 0.4)],
+} as const;
 
 /** Light below 85 mass units, heavy above 120 (the Valkyrie and Anvil presets sit at 76 and 146). */
 export function weightClass(mass: number): ArchetypeId {
@@ -29,7 +45,7 @@ export function weightClass(mass: number): ArchetypeId {
 }
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
-const clampRatio = (v: number) => Math.min(4, Math.max(0.25, v));
+const clampRatio = (v: number) => Math.min(RATIO.max, Math.max(RATIO.min, v));
 
 export function profileFromStats(stats: LoadoutStats, displayName: string): ArchetypeProfile {
   const t = stats.totals;
@@ -53,7 +69,8 @@ export function profileFromStats(stats: LoadoutStats, displayName: string): Arch
     jetMult: r4(Math.pow(twr, 0.15)),
     boostMult: r4(Math.pow(dashRatio, 0.3)),
     heatGainMult: r4(Math.pow(heatRatio, -0.8)),
-    coolRate: r4(16 * Math.exp(0.027 * (t.coolingRate - REFERENCE.coolingRate))),
+    coolRate: r4(Math.min(COOL_RATE.max, Math.max(COOL_RATE.min, 16 * Math.exp(0.027 * (t.coolingRate - REFERENCE.coolingRate))))),
+    railHeatMult: 1,
     knockbackTaken: r4(Math.pow(massRatio, -0.75)),
     ramMult: r4(ram),
     hitstopMult: r4(Math.pow(ram, 1.5)),

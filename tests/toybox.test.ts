@@ -117,9 +117,67 @@ describe('sparring dummies (game/sandbox.ts)', () => {
       w.step(sb.intents);
     }
     expect(provoked).toBe(true);
+    expect(sb.provoked).toBe(true);
     sb.intents[0].boost = false;
     tick(sb, TICK_RATE * 8);
     expect(rammedBack).toBeGreaterThan(0);
+  });
+
+  it("'spar' ram-backs line up on deck lanes: they land, and never knock the standing player off the deck", () => {
+    let rams = 0;
+    let outs = 0;
+    for (const r of [20, 26, 32, 38, 44]) {
+      for (const a of [0, 0.7, 2.2]) {
+        const sb = new Sandbox();
+        const w = sb.world;
+        const player = w.bots[0];
+        player.pos.set(r * Math.cos(a), player.pos.y, r * Math.sin(a));
+        player.prevPos.copy(player.pos);
+        w.onType('hit', (e) => {
+          if (e.target === 0) rams++;
+        });
+        w.onType('ringOut', (e) => {
+          if (e.bot === 0) outs++;
+        });
+        tick(sb, TICK_RATE);
+        // As if the player had just boost-rammed a dummy: 8 s of ram-backs, every dummy taking turns.
+        (sb as unknown as { provokedUntil: number }).provokedUntil = w.tick + 8 * TICK_RATE;
+        tick(sb, 8 * TICK_RATE);
+      }
+    }
+    expect(outs).toBe(0);
+    expect(rams).toBeGreaterThan(5);
+  });
+
+  it("R (resetAll) calms the 'spar' dummies: no ram-backs on the freshly reset player", () => {
+    const sb = new Sandbox();
+    const w = sb.world;
+    let rammedBack = 0;
+    w.onType('hit', (e) => {
+      if (e.target === 0) rammedBack++;
+    });
+    // The player rams the nearest dummy, then presses R at once.
+    const player = w.bots[0];
+    player.pos.set(32, player.pos.y, 0);
+    player.prevPos.copy(player.pos);
+    tick(sb, TICK_RATE);
+    let near = 1;
+    for (let d = 2; d < w.bots.length; d++) if (w.bots[d].pos.distanceTo(player.pos) < w.bots[near].pos.distanceTo(player.pos)) near = d;
+    for (let i = 0; i < TICK_RATE && !sb.provoked; i++) {
+      sb.beforeStep();
+      sb.intents[0].boost = i === 0;
+      sb.intents[0].aim.subVectors(w.bots[near].pos, player.pos).normalize();
+      w.step(sb.intents);
+    }
+    expect(sb.provoked).toBe(true);
+    sb.intents[0].boost = false;
+    sb.resetAll();
+    expect(sb.provoked).toBe(false);
+    rammedBack = 0;
+    player.pos.set(32, player.pos.y, 0);
+    player.prevPos.copy(player.pos);
+    tick(sb, TICK_RATE * 8);
+    expect(rammedBack).toBe(0);
   });
 
   it("'hover' dummies hold a few metres over their spawn without overheating", () => {

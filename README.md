@@ -1,6 +1,6 @@
 # Scrap-Velo (Titan Swing)
 
-An aerial mech arena brawler for the browser. You fly a six-socket modular bot on 3D thrusters, quick-boost dash, and boost-ram rivals through an orbital scrapyard. **Momentum is damage**: a standing bump barely nudges, while an 80 mph boost-ram launches a rival off the deck.
+An aerial mech arena brawler for the browser. You fly a six-socket modular bot on thrusters and jump-jets, quick-boost dash, and boost-ram rivals through an orbital scrapyard. **Momentum is damage**: a standing bump barely nudges, while an 80 mph boost-ram launches a rival off the deck.
 
 Built for OpenGame Game Jam #1 with three.js, TypeScript and Vite. The build is a static site that runs offline.
 
@@ -42,7 +42,7 @@ Click to capture the mouse, or plug in a controller.
 | W A S D | Left stick | Thrusters |
 | Mouse | Right stick | Camera and aim |
 | Space | A | Jump-jet; tap again to air-jump, hold to climb |
-| Shift | B | Quick-boost dash (25% heat). With no direction held it boosts along your aim: a boost-ram |
+| Shift or F | B | Quick-boost dash (25% heat). With a lock and no direction held it dives at the rival: a boost-ram |
 | Middle mouse / Tab | R3 | Soft target lock |
 | H | | Controls |
 | ` | | Tuning panel and bot assembler |
@@ -50,4 +50,4 @@ Click to capture the mouse, or plug in a controller.
 | 1–5 | | Builds: Strider / Valkyrie / Anvil / Ripper / Glacier |
 | M | | Cycle arena (Thruster Toybox / Scrapyard / Turbine Towers / Gauntlet) |
 
-Heat shows cyan below 50%, amber from 50% and flickering red from 85%. At 100% the thrusters stall for 2 seconds. Fly through a coolant waterfall to vent to 0%. The sparring dummies keep their distance until you ram one, then ram back.
+Heat shows cyan below 50%, amber from 50% and flickering red from 85%. Past the 75% tick on the heat bar the BOOST chip warns STALL: the next boost would tip you to 100%, where the thrusters stall for 2 seconds. Fly through a coolant waterfall to vent to 0%. The sparring dummies keep their distance until you ram one, then ram back. On Windows, if a Sticky Keys prompt appears while you spam Shift, choose No (or boost with F).

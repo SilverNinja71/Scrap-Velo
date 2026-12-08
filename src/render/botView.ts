@@ -23,13 +23,18 @@ import { cablePolyline } from '../sim/cableWrap';
 import { muzzle } from '../sim/grapple';
 import { assembleBot, HOT_COLOR, type BotAssembly } from './assembly/assembler';
 import { heatBand, heatFlicker, HEAT_BAND_COLOR } from './heatBands';
-import { GLOW, metal } from './materials';
+import { GLOW_LUM, metal, toLuminance } from './materials';
 
 /**
  * Callback fired (allocation-free) whenever a bot crosses an Instability armor-shear
  * stage (50%, 100%, 150%), letting `Fx` burst colored plate debris from the bot.
  */
 export type PlateShearHook = (pos: Vector3, dir: Vector3, colorHex: number, stage: 1 | 2 | 3) => void;
+
+/** Modular damage stage (Overview §3): plates shear at 50 / 100 / 150 % Instability. */
+function damageStage(instability: number): 0 | 1 | 2 | 3 {
+  return instability >= 150 ? 3 : instability >= 100 ? 2 : instability >= 50 ? 1 : 0;
+}
 
 /** The preset an archetype bot (tests, Section 1 tools) is drawn as: same id, or the default. */
 export function presetFor(bot: Bot): LoadoutPreset {
@@ -40,6 +45,9 @@ export function presetFor(bot: Bot): LoadoutPreset {
  * A bot as the 6-socket assembler builds it (render/assembly) from its loadout and paint, with banking and
  * pitch springs, heat-coloured thruster plumes (cyan, amber from 50 %, flickering red from 85 %, dark while
  * stalled), expressive visor states and 50 / 100 / 150 % plate shear, all at zero per-frame allocations.
+ * Emissive finishes keep their bloom role (GLOW_LUM): visor and nozzles bloom, accents and plumes never do,
+ * and the reactor blooms only once the core shows. Hit-stop freezes the whole view (springs, spinners,
+ * flicker and pulse clocks) and shakes it a few centimetres along the hit instead.
  * The mace and the grapple cable (unbound in Phase 1) are only drawn while in use.
  */
 const UP = new Vector3(0, 1, 0);
@@ -84,7 +92,10 @@ export class BotView {
   private bank = 0;
   private tilt = 0;
   private lastVel = new Vector3();
+  /** View clock (s): stands still during hit-stop, with everything it drives. */
   private time = Math.random() * 10;
+  /** Freeze shake side, flipped every frame of a hit-stop (any frame rate shows it; a sine would alias). */
+  private shakeSign = 1;
   private parryFlash = 0;
   private lastDamageStage: 0 | 1 | 2 | 3 = 0;
 
@@ -104,6 +115,8 @@ export class BotView {
     this.archetype = bot.archetype;
     this.builtLoadout = bot.loadout;
     this.builtPaint = paint;
+    // A view built (or rebuilt) for an already damaged bot shows its stage without bursting debris again.
+    this.lastDamageStage = damageStage(bot.instability);
     const r = profileOf(bot).radius;
     this.radius = r;
     this.hullColorHex = paint.primary;
@@ -177,7 +190,10 @@ export class BotView {
 
   /** `renderPosOf` gives other bots' interpolated positions (cable ends). */
   update(bot: Bot, alpha: number, dt: number, renderPosOf: (id: number) => Vector3 | null): void {
-    this.time += dt;
+    // Hit-stop freezes the view with the bot (Game Feel: the freeze is the payoff): every clock below runs on vdt.
+    const frozen = bot.hitstop > 0;
+    const vdt = frozen ? 0 : dt;
+    this.time += vdt;
     const visible = !bot.out;
     this.root.visible = visible;
     // The mace (unbound in Phase 1) only shows while it is actually swinging or charging.
@@ -187,24 +203,33 @@ export class BotView {
       return;
     }
 
-    this.renderPos.lerpVectors(bot.prevPos, bot.pos, bot.hitstop > 0 ? 1 : alpha);
+    this.renderPos.lerpVectors(bot.prevPos, bot.pos, frozen ? 1 : alpha);
     this.root.position.copy(this.renderPos);
+    if (frozen) {
+      // Render-only shake while frozen: side to side every frame along the hit (the stored launch, else the
+      // bot's own heading), SHAKE_AMP at a full clash freeze, fading with the hit-stop left. renderPos stays put.
+      this.shakeSign = -this.shakeSign;
+      shakeDir.copy(bot.hasPendingLaunch && bot.pendingLaunch.lengthSq() > 1e-6 ? bot.pendingLaunch : bot.vel);
+      if (shakeDir.lengthSq() < 1e-6) shakeDir.set(1, 0, 0);
+      else shakeDir.normalize();
+      const amp = SHAKE_AMP * Math.min(1, bot.hitstop / SHAKE_FULL);
+      this.root.position.addScaledVector(shakeDir, amp * this.shakeSign);
+    } else this.shakeSign = 1;
 
-    // Procedural springs: bank into turns, pitch with speed.
-    const acc = this.lastVel.subVectors(bot.vel, this.lastVel).multiplyScalar(dt > 0 ? 1 / dt : 0);
+    // Procedural springs: bank into turns, pitch with speed (held still while frozen).
+    const acc = this.lastVel.subVectors(bot.vel, this.lastVel).multiplyScalar(vdt > 0 ? 1 / vdt : 0);
     const rightX = Math.cos(bot.yaw);
     const rightZ = -Math.sin(bot.yaw);
     const lat = acc.x * rightX + acc.z * rightZ;
     const speed = Math.hypot(bot.vel.x, bot.vel.z);
-    const k = 1 - Math.exp(-8 * dt);
+    const k = 1 - Math.exp(-8 * vdt);
     this.bank += (Math.max(-0.6, Math.min(0.6, -lat * 0.012)) - this.bank) * k;
     this.tilt += (Math.max(-0.5, Math.min(0.1, -speed * 0.012)) - this.tilt) * k;
     this.lastVel.copy(bot.vel);
     this.body.rotation.set(this.tilt, bot.yaw, this.bank, 'YXZ');
 
-    // Modular damage stages (Overview §3): plates shear at 50 / 100 / 150 % Instability.
-    const inst = bot.instability;
-    const stage: 0 | 1 | 2 | 3 = inst >= 150 ? 3 : inst >= 100 ? 2 : inst >= 50 ? 1 : 0;
+    // Modular damage stages: plates shear at 50 / 100 / 150 % Instability.
+    const stage = damageStage(bot.instability);
     if (stage > this.lastDamageStage && this.onPlateShear) {
       shearDir.copy(bot.vel);
       if (shearDir.lengthSq() < 0.01) shearDir.set(0, 1, 0);
@@ -218,22 +243,36 @@ export class BotView {
       for (let i = 0; i < meshes.length; i++) meshes[i].visible = stage < s;
     }
     const mats = asm.materials;
-    // Exposed reactors pulse once the core shows (100 %), and race at 150 %.
-    const pulse = stage >= 3 ? 0.75 + 0.5 * Math.sin(this.time * 36) : stage >= 2 ? 0.9 + 0.25 * Math.sin(this.time * 10) : 1;
-    mats.hot.color.copy(hotBase).multiplyScalar(GLOW * pulse);
+    // The reactor (plasma `hot` finish) is a decorative accent until the core shows (100 %): then it blooms,
+    // pulsing ±20 % about focal, and races at 150 %.
+    if (stage >= 2) toLuminance(mats.hot.color.copy(hotBase), GLOW_LUM.focal * (1 + 0.2 * Math.sin(this.time * (stage >= 3 ? 36 : 10))));
+    else toLuminance(mats.hot.color.copy(hotBase), GLOW_LUM.accent);
 
-    // Expressive visor states: hit-stun red, overheat amber, parry cyan, else the paint's glow.
+    // Expressive visor states, each at its bloom role: hit-stun red at `hit` (the brightest thing on the bot),
+    // overheat amber blinking at 8 Hz between 0.2 and focal (amber is also some paints' idle visor), parry
+    // cyan, else the paint's glow, all at focal.
     const parrying = bot.parryTimer > 0 || this.parryFlash > 0;
-    mats.glow.color
-      .copy(bot.hitstun > 0 ? visorHit : bot.overheat > 0 ? visorOverheat : parrying ? visorParry : this.visorColor)
-      .multiplyScalar(bot.hitstun > 0 ? GLOW * 1.3 : GLOW);
+    let visor = this.visorColor;
+    let visorLum: number = GLOW_LUM.focal;
+    if (bot.hitstun > 0) {
+      visor = visorHit;
+      visorLum = GLOW_LUM.hit;
+    } else if (bot.overheat > 0) {
+      visor = visorOverheat;
+      visorLum = Math.floor(this.time * 16) % 2 === 0 ? GLOW_LUM.focal : OVERHEAT_BLINK_LOW;
+    } else if (parrying) visor = visorParry;
+    toLuminance(mats.glow.color.copy(visor), visorLum);
 
     // Thrusters in the heat band colour: cyan, amber from 50 %, flickering red from 85 %, dark when stalled.
+    // Every band's nozzle sits at focal luminance (the red flicker dips to 0.75 of it, still blooming); plumes
+    // at plume luminance, so they never bloom on their own.
     const band = heatBand(bot.heat, bot.overheat);
     const stalled = band === 'stalled';
     const flicker = band === 'hot' ? heatFlicker(this.time) : 1;
-    mats.nozzle.color.copy(bandColor[band]).multiplyScalar(stalled ? 0.5 + 0.2 * Math.sin(this.time * 30) : GLOW * flicker);
-    mats.plume.color.copy(bandColor[band]).multiplyScalar(GLOW * 0.5 * flicker);
+    mats.nozzle.color.copy(bandColor[band]);
+    if (stalled) mats.nozzle.color.multiplyScalar(0.5 + 0.2 * Math.sin(this.time * 30));
+    else toLuminance(mats.nozzle.color, GLOW_LUM.focal * flicker);
+    toLuminance(mats.plume.color.copy(bandColor[band]), GLOW_LUM.plume * flicker);
     // Plumes stretch with thrust: a quick-boost is a full-length burst.
     const thrust = stalled
       ? 0
@@ -244,14 +283,16 @@ export class BotView {
       m.visible = thrust > 0.05;
       m.scale.y = (0.25 + thrust * (1.1 + 0.25 * Math.sin(this.time * 50 + i))) * (bot.boostTime > 0 ? 1.5 : 1);
     }
-    const spinners = asm.spinners;
-    for (let i = 0; i < spinners.length; i++) {
-      const sp = spinners[i];
-      sp.mesh.rotateOnAxis(AXES[sp.axis], sp.rate * dt);
+    if (vdt > 0) {
+      const spinners = asm.spinners;
+      for (let i = 0; i < spinners.length; i++) {
+        const sp = spinners[i];
+        sp.mesh.rotateOnAxis(AXES[sp.axis], sp.rate * vdt);
+      }
     }
 
     // Parry field.
-    this.parryFlash = Math.max(0, this.parryFlash - dt);
+    this.parryFlash = Math.max(0, this.parryFlash - vdt);
     this.parry.visible = bot.parryTimer > 0 || this.parryFlash > 0;
     this.parryMat.opacity = this.parryFlash > 0 ? 0.6 * (this.parryFlash / 0.25) + 0.15 : 0.22;
     this.root.visible = !(bot.invuln > 0 && Math.floor(this.time * 40) % 2 === 0);
@@ -260,7 +301,7 @@ export class BotView {
     if (this.maceHead.visible) {
       this.renderMace.lerpVectors(bot.mace.prevPos, bot.mace.pos, bot.hitstop > 0 ? 1 : alpha);
       this.maceHead.position.copy(this.renderMace);
-      this.maceHead.rotation.x += dt * (bot.mace.phase === 'swing' ? 25 : 2);
+      this.maceHead.rotation.x += vdt * (bot.mace.phase === 'swing' ? 25 : 2);
       const charging = bot.mace.phase === 'charging';
       const glow = bot.mace.phase === 'swing' ? 1.35 : charging ? 0.4 + bot.mace.charge * 1.1 : 0.15;
       this.maceMat.emissive.setRGB(glow, glow * 0.45, glow * 0.1);
@@ -306,12 +347,19 @@ export class BotView {
 /** Polyline capacity: enough for any cable (cablePolyline needs 34 for 16 pivots; arcs use the rest). */
 const MAX_CABLE_PTS = 64;
 
+/** Freeze shake: amplitude (m) at SHAKE_FULL s of hit-stop left (a clash freeze); a 60 ms ram hit shakes 2.25 cm. */
+const SHAKE_AMP = 0.03;
+const SHAKE_FULL = 0.08;
+/** The overheat visor's dim half-blink luminance (its bright half is GLOW_LUM.focal). */
+const OVERHEAT_BLINK_LOW = 0.2;
+
 // Scratch for update() (one view updates at a time), so a frame allocates nothing.
 const AXES = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 const hand = new Vector3();
 const cableFrom = new Vector3();
 const hookDir = new Vector3();
 const shearDir = new Vector3();
+const shakeDir = new Vector3();
 const mid = new Vector3();
 const dir = new Vector3();
 

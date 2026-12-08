@@ -1,6 +1,6 @@
 # Phase 1: Thruster Toybox, lighting rig and socket bot assembler
 
-This is Phase 1 of the Build Prompt: pure 3D thruster movement, the quick-boost and the boost-ram, the heat meter with coolant, a studio lighting rig, and the six-socket modular bot assembler, in a clean test arena. There is **no swinging**. The grapple, winch, mace, parry and dodge have no bindings; their sim code and tests stay until Phase 2 replaces them with arm weapons, the shoulder add-on and the Boost-Clash parry.
+This is Phase 1 of the Build Prompt: thruster movement in all three dimensions (thrusters steer across the deck and through the air, jump-jets and a held climb lift you, and the quick-boost flies along the stick, your aim or a locked rival), the boost-ram, the heat meter with coolant, a studio lighting rig, and the six-socket modular bot assembler, in a clean test arena. There is **no swinging**. The grapple, winch, mace, parry and dodge have no bindings; their sim code and tests stay until Phase 2 replaces them with arm weapons, the shoulder add-on and the Boost-Clash parry.
 
 ## Controls
 
@@ -8,33 +8,36 @@ This is Phase 1 of the Build Prompt: pure 3D thruster movement, the quick-boost 
 |---|---|---|
 | W A S D | Left stick | Thrusters |
 | Mouse | Right stick | Camera and aim (pointer lock) |
-| Space | A | Jump-jet on the ground; tap in the air to burst, hold to climb |
-| Shift | B | Quick-boost dash. With no direction held it boosts along your aim, so with a lock it is a boost-ram |
-| Middle mouse / Tab | R3 | Soft target lock |
+| Space | A | Jump-jet on the ground. In the air the first tap is an air-jump burst; hold to climb |
+| Shift or F | B | Quick-boost dash. F is a second key because five Shift taps in a row raise the Windows Sticky Keys prompt |
+| Middle mouse / Tab | R3 | Soft target lock: a boost with the stick neutral, or toward the rival, dives at it |
 | 1–5 | | Builds: Strider, Valkyrie, Anvil, Ripper, Glacier |
 | ` | | Tuning panel and assembler |
 | R / M / H | | Reset, cycle arena, help |
 
-The camera's FOV runs from 75° at rest to 105° at 100 mph, and a quick-boost kicks it.
+The camera's FOV runs from 75° at rest to 105° at 100 mph. A quick-boost or an 80+ mph hit kicks it wider, but never past 105°.
 
 ## Movement and heat
 
-- **Thrusters** steer at 120 Hz on the ground and in the air. Jump-jets and held climbing cost heat.
-- **Quick-boost (Shift)** raises your speed along the boost to 30 m/s × the build's boost multiplier. It never slows a faster bot. It keeps 60% of the sideways speed and tilts up while Space is held. It costs a flat 25% heat, so four back-to-back boosts from cold stall you. The cooldown is 0.3 s. For 0.35 s after a boost, gravity drops to 30% and air drag and ground skid drop to 35%, so the burst carries; a ram inside that window adds 10 mph.
-- **Boost-ram**: when two bots touch, the one driving in faster than 12 m/s rams the other. Instability and knockback grow with impact speed and the build's ram multiplier, scaled by how much knockback the target's build takes. If both drive in fast at similar speeds, it is a Boost-Clash: both freeze 80 ms and bounce apart with no damage.
-- **Heat** shows cyan below 50%, amber from 50% and flickering red from 85%, on the HUD bar, the thruster nozzles and the plumes. At 100% the thrusters stall for 2 s (dark nozzles). Passive cooling starts 0.35 s after the last heat. A coolant waterfall vents you to 0% and ends a stall.
+- **Thrusters** steer at 120 Hz on the ground and in the air. A bot steps up ledges of up to 25 cm without jumping.
+- **Jets**: Space jumps off the ground. In the air you get one air-jump burst per airtime. Holding Space, or pressing it again once the air-jump is spent, climbs at up to 14 m/s × the build's jet multiplier and brakes a fall, for 24% heat a second.
+- **Thin air**: from 30 m below the arena's ceiling, thruster lift (the climb, the air-jump and a boost's upward part) fades out, to nothing 10 m below it. Only a launch can carry a bot out of the top.
+- **Quick-boost (Shift or F)** raises your speed along the boost to 30 m/s × the build's boost multiplier. It never slows a faster bot, and it keeps 60% of your sideways speed. It aims at a locked rival's lead point (within 60 m, with the stick neutral or within 60° of the rival), else along the stick (level, or tilted up when Space is pressed on the same tick), else along your aim. On the ground it never points down. It costs a flat 25% heat, so four back-to-back boosts from cold stall you. The cooldown is 0.3 s, and a press up to 0.15 s before it ends fires as it ends. For 0.35 s after a boost, gravity drops to 10%, air drag to 35% and ground skid to nothing, so the burst carries. Then it settles back to 1.1× your top run speed at 30 m/s². A ram inside the 0.35 s window adds 10 mph.
+- **Boost-ram**: when two bots touch and one drives into the other at 12 m/s or more, it rams if it is boosting (in the window or settling back) or moving at least 1.265× its top run speed. Running into a bot is only a bump. The impact speed is your speed plus 15% of the target's speed toward you, or minus its speed away from you; under 8 m/s a touch is a graze and scores nothing. Instability and knockback grow with impact speed and the build's ram multiplier, scaled by how much knockback the target's build takes. A ram freezes both bots for 20–60 ms (60 ms from about 80 mph) and ends both bots' boosts. If both ram, the slower at 60% or more of the faster's speed, it is a Boost-Clash: both freeze 80 ms, are pushed apart at 14 m/s ÷ √mass with no damage, and both boosts end.
+- **Hit-stop** freezes the bots' models too: their springs, spinners and glow clocks hold still, and each frozen bot shakes up to 3 cm along the hit.
+- **Heat** shows cyan below 50%, amber from 50% and flickering red from 85%, on the HUD bar, the thruster nozzles and the plumes. A quick-boost's exhaust burst takes the same colour. A tick on the HUD bar marks 75%: past it the BOOST chip turns red and pulses STALL, because the next boost will tip you to 100%. At 100% the thrusters stall for 2 s (dark nozzles, an amber blinking visor and a full red HUD bar), then recover at 40%. Passive cooling starts 0.35 s after the last heat, at 6–40% a second depending on the build. A coolant waterfall vents you to 0% and ends a stall.
 
 ## The bot assembler
 
 - `src/data/parts.ts` is the Parts Registry verbatim: 36 parts, six per socket, each with Mk I–III deltas and two evolutions. `src/data/loadout.ts` sums a loadout's stats. A Mk delta replaces the previous one rather than stacking; an evolution adds its bonus on top.
-- `src/sim/loadoutProfile.ts` turns the totals into handling with no per-part code. It is calibrated so the Strider preset handles exactly like the old Strider chassis, and the Valkyrie and Anvil presets land within 6% of theirs. Mass, thrust per mass, dash per mass, heat capacity, cooling and the mean ram multiplier set top speed, acceleration, air control, jets, boost speed, heat gain, cooling, knockback taken and ram strength.
+- `src/sim/loadoutProfile.ts` turns the totals into handling with no per-part code. It is calibrated so the Strider preset handles exactly like the old Strider chassis, and the Valkyrie and Anvil presets land within 6% of theirs. Mass, thrust per mass, dash per mass, heat capacity, cooling and the mean ram multiplier set top speed, acceleration, air control, jets, boost speed, heat gain, cooling (held to 6–40%/s), knockback taken and ram strength. Every build grinds rails at the same heat. Across every part combination at Mk 0 and Mk III, the handling stays inside `PROFILE_BOUNDS`.
 - `src/data/partShapes.ts` gives every part a recipe of stylized shapes (chamfered blocks, wedges, tubes, rings, balls, barrels, slats), each with a finish, plus thruster ports and socket anchors. `src/render/assembly/` builds a bot from a loadout: legs carry the core at the hip, and the core carries the head, both arms and the shoulder add-on. The left arm is the mirrored build of its part. Shapes are merged per finish into flat-shaded meshes, so a bot is about 30–38 draw calls and 1.5k–2.1k triangles; the heaviest part in every socket together is 2.4k, under the 4k budget. There are no textures.
-- Finishes are Matte-vs-Metal PBR: matte paint (primary and secondary zones) over a brushed-metal frame, with chrome, dark metal and emissive glow. The presets use Safety Orange #FF5E1A, Cobalt #1E6BFF, Stark White #F4F6F8 and Charcoal #1E2229 over #3A414C. Armour plates shear off at 50, 100 and 150% Instability.
+- Finishes are Matte-vs-Metal PBR: matte paint (primary and secondary zones) over a brushed-metal frame, with chrome, dark metal and emissive glow. Each emissive finish has a bloom role set by luminance (`GLOW_LUM`), so every hue of a role is equally bright: the visor and the thruster nozzles bloom; coolant and plasma trim and the plumes glow just under the bloom threshold. The reactor core starts as trim and blooms, pulsing, once its plates shear off at 100% Instability. The visor turns red in hit-stun, the brightest thing on the bot. The presets use Safety Orange #FF5E1A, Cobalt #1E6BFF, Stark White #F4F6F8 and Charcoal #1E2229 over #3A414C. Armour plates shear off at 50, 100 and 150% Instability.
 - In the tuning panel's Assembler folder you can pick a preset or swap any socket's part and Mk level. The bot is rebuilt, model and handling, on the spot. **Copy tuning JSON** exports `{ tuning, build, camera }`.
 
 ## Lighting rig
 
-A PMREM-prefiltered studio environment for reflections, a warm key sun with shadows, a cool rim light from behind, hemisphere ambient, ACES tone mapping and selective bloom: only emissive glow colours pushed past 1.0 bloom, and lit paint never does.
+A PMREM-prefiltered studio environment for reflections, a warm key sun with shadows, a cool rim light from behind, hemisphere ambient, ACES tone mapping and selective bloom: only emissive colours pushed past luminance 1.0 bloom (visors, nozzles, exposed reactor cores, sparks), and lit paint never does.
 
 ## Thruster Toybox
 
@@ -42,7 +45,7 @@ The default arena (`src/arenas/thrusterToybox.ts`) is a 96 m deck around a 32 m 
 
 The sparring dummies (`src/game/sandbox.ts`, behaviour in the tuning panel) are scripted, not the Phase 2 AI:
 
-- **spar**, the default, keeps 8–14 m away until you ram one of them. Then, for 8 s, they take turns ramming back, but never when the ram would knock you off the deck.
+- **spar**, the default, keeps 8–14 m away until you ram one of them. Then, for 8 s after your last ram, they take turns ramming back. Each picks, of eight lanes through you, the one with the most deck beyond you, lines up 9 m out on it and boosts in. It never rams when the hit would carry you off the deck.
 - **strafe** circles you on the deck with side-step boosts.
 - **hover** holds a few metres over its spawn.
 - **idle** stands still.
@@ -51,4 +54,6 @@ The sparring dummies (`src/game/sandbox.ts`, behaviour in the tuning panel) are 
 
 - Collision radii stay at 0.95–1.25 m rather than the spec's 1.8 m, because every arena is laid out for the current size. The assembled bots stand 1.9–2.7 m tall, around the spec's 2.4 m.
 - Section 3's whole-bot GLB models are no longer drawn (`src/render/botModels.ts` is unused); bots are assembled from their parts instead.
-- Ram knockback is strong: a full-speed light build carries a fresh target about 30 m. Tune it with the panel's Momentum damage folder.
+- Ram knockback is strong: a Valkyrie or Ripper boost-ram carries a fresh target 40–45 m, more than the deck ring's 32 m width. Tune it with the panel's Momentum damage folder.
+- Ram damage does not yet scale with the rammer's mass, so a heavy build is not the strongest rammer.
+- All of a bot's plumes share one length rather than following the thrust direction, there are no speed streaks yet, and a grounded bot banks about its centre rather than at the waist.

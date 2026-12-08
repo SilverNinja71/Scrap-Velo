@@ -71,6 +71,8 @@ export async function openDebugPanel(t: DebugTargets) {
       return build().preset ?? 'custom';
     },
     set player(id: string) {
+      // 'Custom' only names an edited build (sockets or Mk changed here); picking it keeps the build as it is.
+      if (id === 'custom') return;
       t.setChassis(id);
     },
     get mk(): number {
@@ -170,7 +172,10 @@ export async function openDebugPanel(t: DebugTargets) {
   m.add(tuning.movement, 'jumpSpeed', 0, 25, 0.5);
   m.add(tuning.movement, 'jetBurstUp', 0, 25, 0.5);
   m.add(tuning.movement, 'jetBurstHeat', 0, 40, 1);
-  m.add(tuning.movement, 'jetHoldAccel', 0, 60, 1);
+  m.add(tuning.movement, 'jetClimbSpeed', 0, 30, 0.5).name('climb speed (m/s)');
+  m.add(tuning.movement, 'jetClimbAccel', 0, 120, 1).name('climb accel (m/s²)');
+  m.add(tuning.movement, 'thinAirStart', 0, 60, 1).name('thin air from (m below ceiling)');
+  m.add(tuning.movement, 'thinAirEnd', 0, 40, 1).name('no lift at (m below ceiling)');
   m.add(tuning.movement, 'jetHoldHeatPerSec', 0, 60, 1);
   m.add(tuning.heat, 'overheatStall', 0, 5, 0.1);
   m.add(tuning.heat, 'coolantVentStep', 1, 100, 1).name('coolant event step %');
@@ -179,12 +184,21 @@ export async function openDebugPanel(t: DebugTargets) {
   b.add(tuning.movement, 'boostSpeed', 10, 60, 1).name('boost speed (m/s)');
   b.add(tuning.movement, 'boostHeat', 0, 50, 1).name('boost heat %');
   b.add(tuning.movement, 'boostCooldown', 0, 1.5, 0.05).name('boost cooldown (s)');
+  b.add(tuning.movement, 'boostBuffer', 0, 0.5, 0.01).name('early press buffer (s)');
   b.add(tuning.movement, 'boostWindow', 0, 1, 0.05).name('boost window (s)');
   b.add(tuning.movement, 'boostKeepPerp', 0, 1, 0.05).name('keep sideways speed');
   b.add(tuning.movement, 'boostClimb', 0, 1.5, 0.05).name('climb tilt (Space)');
   b.add(tuning.movement, 'boostGravityScale', 0, 1, 0.05).name('gravity in window');
   b.add(tuning.movement, 'boostDragScale', 0, 1, 0.05).name('drag in window');
+  b.add(tuning.movement, 'boostSettle', 0, 80, 1).name('settle decel (m/s²)');
+  b.add(tuning.movement, 'boostCruiseOverRun', 1, 2, 0.05).name('settle to run speed ×');
+  b.add(tuning.movement, 'boostLockRange', 0, 120, 1).name('lock-aim range (m)');
+  b.add(tuning.movement, 'boostLockConeDeg', 0, 180, 5).name('lock-aim stick cone (°)');
+  b.add(tuning.movement, 'boostLockGravComp', 0, 1.5, 0.05).name('lock-aim lift');
   b.add(tuning.combat, 'ramMinSpeed', 0, 30, 0.5).name('ram min speed (m/s)');
+  b.add(tuning.combat, 'ramSpeedOverRun', 1, 2, 0.005).name('unboosted ram at run speed ×');
+  b.add(tuning.combat, 'ramMinImpact', 0, 20, 0.5).name('ram min impact (m/s)');
+  b.add(tuning.combat, 'ramHitstopMax', 0, 0.15, 0.005).name('ram hit-stop cap (s)');
   b.add(tuning.combat, 'ramBoostBonusMph', 0, 40, 1).name('boost-ram bonus (mph)');
   b.add(tuning.combat, 'ramCooldown', 0, 1.5, 0.05).name('ram cooldown (s)');
   b.add(tuning.combat, 'ramClashRatio', 0, 1, 0.05).name('boost-clash speed ratio');

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlayerController } from '../src/game/playerController';
 import { Sandbox } from '../src/game/sandbox';
 import { SimLoop } from '../src/game/simLoop';
+import { CONTROL_HINTS, KEYBOARD, STICKY_KEYS_HINT } from '../src/input/bindings';
 import { InputManager } from '../src/input/inputManager';
 import { CameraRig } from '../src/render/cameraRig';
 import { NO_BOT } from '../src/sim/constants';
@@ -36,6 +37,20 @@ function makeClient() {
   const mouse = (type: 'mousedown' | 'mouseup', button: number) => dom.fire(type === 'mousedown' ? canvas : dom.document.body, type, { button });
   return { dom, canvas, sandbox, world, rig, input, loop, events, frame, key, mouse };
 }
+
+describe('browser defaults on game keys', () => {
+  it('Space, Tab and the arrows never scroll or move focus, auto-repeats of a held key included', () => {
+    const c = makeClient();
+    for (const code of ['Tab', 'Space', 'ArrowUp']) {
+      expect(c.dom.fire(c.dom.document.body, 'keydown', { code, repeat: false }).defaultPrevented, code).toBe(true);
+      // Held: the browser auto-repeats the keydown, which must not walk focus into the tuning panel.
+      expect(c.dom.fire(c.dom.document.body, 'keydown', { code, repeat: true }).defaultPrevented, `${code} repeat`).toBe(true);
+      c.key('keyup', code);
+    }
+    // Other keys keep their browser behaviour.
+    expect(c.dom.fire(c.dom.document.body, 'keydown', { code: 'KeyW', repeat: true }).defaultPrevented).toBe(false);
+  });
+});
 
 describe('input taps (sub-frame-taps-lost-high-refresh)', () => {
   it('a press and release inside one frame still reaches the sim on a 240 Hz display', () => {
@@ -243,5 +258,18 @@ describe('Phase 1 bindings: no swinging', () => {
     expect(c.events.some((e) => e.type === 'grappleFire' || e.type === 'maceSwing' || e.type === 'dodge' || e.type === 'parry')).toBe(false);
     // What is bound still works.
     expect(it.jet && it.boost).toBe(true);
+  });
+
+  it('F is a second quick-boost key (Shift spam raises the Windows Sticky Keys prompt), and the help says so', () => {
+    const c = makeClient();
+    for (let i = 0; i < 60; i++) c.frame(1 / 60); // settle on the deck
+    c.key('keydown', 'KeyF');
+    c.frame(1 / 60);
+    c.key('keyup', 'KeyF');
+    for (let i = 0; i < 3; i++) c.frame(1 / 60);
+    expect(c.events.some((e) => e.type === 'jet' && e.kind === 'boost' && e.bot === c.sandbox.playerId)).toBe(true);
+    expect(KEYBOARD.actions.boost).toEqual(['ShiftLeft', 'ShiftRight', 'KeyF']);
+    expect(CONTROL_HINTS.find((h) => h.action.startsWith('Quick-boost'))!.kbm).toBe('Shift / F');
+    expect(STICKY_KEYS_HINT).toMatch(/Sticky Keys/);
   });
 });

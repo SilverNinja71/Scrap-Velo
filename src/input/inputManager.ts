@@ -97,11 +97,13 @@ export class InputManager {
     // Browser and OS shortcuts (Ctrl+R, Ctrl+1, Cmd+W, Alt+F ...) are not game input: leave them to the
     // browser. Shift is not checked because it is the quick-boost key.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Space, Tab and the arrows are game keys: the browser must not scroll or move focus on them, auto-repeats
+    // included (a held Tab would otherwise walk focus into the tuning panel).
+    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat) {
       // A key first pressed under a modifier only reaches us as auto-repeats once the modifier is let go:
       // take it as held now. Keys already held, and UI keys (which never repeat), are ignored.
       if (this.down.has(e.code) || this.uiHandlers.has(e.code)) return;
-      if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
       this.press(e.code);
       return;
     }
@@ -111,7 +113,6 @@ export class InputManager {
       e.preventDefault();
       return;
     }
-    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
     this.press(e.code);
   };
 

@@ -5,19 +5,21 @@ import { neutralIntent, packIntent, unpackIntent } from '../src/sim/intent';
 import { makeWorld, noRams, ofType, placeBot, run } from './helpers';
 
 describe('thermal loop', () => {
-  it('spamming jets overheats into a 2 s stall with dead thrusters, then recovers at 40 %', () => {
+  it('holding the jets overheats into a 2 s stall with dead thrusters, then recovers at 40 %', () => {
     const w = makeWorld(['strider']);
     const bot = w.bots[0];
-    placeBot(w, 0, [0, 40, 0]);
-    let overheatTick = -1;
-    const events = run(w, TICK_RATE, (t, i) => {
-      i[0].jet = t % 4 < 2;
-      if (overheatTick < 0 && bot.overheat > 0) overheatTick = t;
-    });
+    // A jump off the spawn floor, then the held climb (jetHoldHeatPerSec, no passive cooling while it adds
+    // heat) until the bar tips. The air-jump stays unspent, so in the stall a jet press would still burst.
+    run(w, 10); // settle onto the floor
+    expect(bot.grounded).toBe(true);
+    const events: ReturnType<typeof run> = [];
+    for (let t = 0; t < TICK_RATE * 8 && bot.overheat <= 0; t++) events.push(...run(w, 1, (_t, i) => (i[0].jet = true)));
     expect(ofType(events, 'overheat')).toHaveLength(1);
     expect(bot.heat).toBe(100);
+    expect(bot.airJumped).toBe(false);
     const vyBefore = bot.vel.y;
-    const stall = run(w, 30, (t, i) => (i[0].jet = t % 4 < 2));
+    // 1 s of the 2 s stall: jet and boost presses (the boost's cooldown runs out inside it) do nothing.
+    const stall = run(w, TICK_RATE, (t, i) => (i[0].jet = i[0].boost = t % 4 < 2));
     expect(ofType(stall, 'jet')).toHaveLength(0);
     expect(bot.vel.y).toBeLessThan(vyBefore);
     const rec = run(w, TICK_RATE * 2);
@@ -227,5 +229,26 @@ describe('arena, ring-outs and determinism', () => {
     expect([back.jet, back.mace, back.dodge, back.grapple, back.dash, back.defense]).toEqual([true, true, true, false, false, false]);
     expect(back.reel).toBe(-1);
     expect(back.lockTarget).toBe(3);
+  });
+
+  it('every button, the Phase 1 quick-boost included, survives the round trip on its own bit', () => {
+    const buttons = ['jet', 'dash', 'grapple', 'mace', 'defense', 'dodge', 'boost'] as const;
+    const seen = new Set<number>();
+    for (const b of buttons) {
+      const i = neutralIntent();
+      i[b] = true;
+      const packed = packIntent(i);
+      expect(seen.has(packed[6]), b).toBe(false); // a bit of its own
+      seen.add(packed[6]);
+      const back = unpackIntent(packed);
+      for (const o of buttons) expect(back[o], `${b} → ${o}`).toBe(o === b);
+    }
+    // All at once, and none: unpacking into a used intent clears what is not set.
+    const all = neutralIntent();
+    for (const b of buttons) all[b] = true;
+    const dst = unpackIntent(packIntent(all));
+    expect(buttons.every((b) => dst[b])).toBe(true);
+    unpackIntent(packIntent(neutralIntent()), dst);
+    expect(buttons.some((b) => dst[b])).toBe(false);
   });
 });

@@ -150,7 +150,7 @@ gain %    = 0.9 · (mph / 10)^1.6                  (mph ≥ 15)
           = mph / 15                               (mph < 15, "barely nudges")
 knockback = (2 + 0.22 · mph) · (1 + Instability/100 · 1.1)
             · attacker mace mult · target knockbackTaken · charge bonus
-hit-stop  = 60 ms · mph / 80, clamped 17–120 ms, × attacker hit-stop mult
+hit-stop  = 60 ms · mph / 80, clamped 20–120 ms, × attacker hit-stop mult
 launch    = knockback (m/s) along the launch direction, as a velocity change:
             cancel the part of the target's velocity that opposes it, but no more than the
             launch itself (so |Δv| ≤ 2 · launch), then add it
@@ -165,8 +165,8 @@ Strider hitting Strider with an uncharged swing. Impact speed here is the scored
 
 | Impact speed | Instability gain | Launch @0% | Launch @100% | Launch @150% | Hit-stop | Shockwave |
 |---|---|---|---|---|---|---|
-| 4 mph (standing tap on a standing bot) | +0.3% | 6 mph | 14 mph | 17 mph | 17 ms | no |
-| 15 mph | +1.7% | 12 mph | 25 mph | 32 mph | 17 ms | no |
+| 4 mph (standing tap on a standing bot) | +0.3% | 6 mph | 14 mph | 17 mph | 20 ms | no |
+| 15 mph | +1.7% | 12 mph | 25 mph | 32 mph | 20 ms | no |
 | 30 mph | +5.2% | 20 mph | 42 mph | 52 mph | 22 ms | no |
 | 50 mph | +11.8% | 33 mph | 65 mph | 81 mph | 38 ms | no |
 | 65 mph | +18.0% | 44 mph | 84 mph | 104 mph | 49 ms | no |
@@ -211,7 +211,7 @@ These are the Section 1 bindings. Phase 1 unbinds everything but the thrusters, 
 | Thruster dash (dive along aim) | X | C |
 | Soft target lock | R3 | Middle mouse / T |
 
-- **Camera**: third-person follow. FOV goes from 75° at rest to 105° at 100 mph with smoothstep easing. The soft lock eases yaw and pitch toward the rival while manual input still adds on top. Shake is pushed along the strike vector, and an 80+ mph hit adds a 6° FOV kick. The camera is collision-tested so it stays out of walls.
+- **Camera**: third-person follow. FOV goes from 75° at rest to 105° at 100 mph with smoothstep easing. The soft lock eases yaw and pitch toward the rival while manual input still adds on top. Shake is pushed along the strike vector, and an 80+ mph hit adds a 6° FOV kick (never past 105°). The camera is collision-tested so it stays out of walls.
 - **Magnetic Pulse Parry (LB)**: opens a window while held, up to 0.3 s. A deflected strike reverses the attacker's relative velocity at 50% (the "self-recoil"), staggers their mace for 0.4 s and opens a 0.6 s **counter-grapple** window: your next grapple snaps to them with a 35° cone. Whiffing costs a 4 s cooldown.
 - **EMP Cable-Snap (LB while an enemy cable is on you and the EMP is ready)**: cuts every enemy cable attached to you and stuns those winches for 1.5 s. 3 s cooldown. While the EMP cools down, LB parries even with a cable on you.
 - **Air-Brake Dodge (B)**: costs exactly 25% heat. Brakes velocity to 35% (50% during hit-stun), adds a 17 m/s burst in the stick direction (none = pure brake), and gives 0.15 s of evade frames that mace hits and hooks pass through.
@@ -247,7 +247,7 @@ At 100% the bot **stalls for 2 s**: no jets, dash or dodge, and only 30% air ste
 | Strider (balanced) | 1.0 | 1.05 m | 16 m/s | ×1.0 | 16%/s | ×1.0 | 2.7 m / 0.55 m | 0.20 s | ×1.0 | ×1.0 |
 | Anvil (heavy) | 1.5 | 1.25 m | 13 m/s | ×0.75 | 10%/s | ×0.72 | 2.1 m / 0.75 m | 0.24 s | ×1.3 gain, ×1.35 KB | ×1.4 |
 
-Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel speed. Strider grinds rails at 0.65× heat. Anvil has a 0.8× tether range. All values are live-editable in the tuning panel.
+Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel speed. Strider grinds rails at 0.65× heat (Phase 1 parts builds all grind at 1×). Anvil has a 0.8× tether range. All values are live-editable in the tuning panel.
 
 ## Integration contract for Section 2 (modes, AI, netcode)
 
@@ -318,7 +318,7 @@ Other per-chassis traits: Valkyrie has a 1.15× tether range and a 1.2× reel sp
   - `fx.ts`, `botView.ts` and `hud.ts` keep their per-frame paths allocation-free with scratch objects; replacements should do the same.
 - **Look** (visual-direction pass, merged with Section 3's GLB bots, textures and arenas): shared materials and post live in `src/render/materials.ts`, `environment.ts`, `postprocessing.ts` and `backdrop.ts`.
   - Armour uses `metal()` / `applyMetalFinish()`: metalness 0.85–0.95, roughness 0.18–0.40, an optional Fresnel rim (cyan `#38BDF8` or amber `#FF7A1A`) and a soft knee that keeps lit surfaces just under luminance 1.0. `botModels.ts` applies the same finish to the GLB hull materials at load; the GLB visor, core and thruster materials keep their authored emissive.
-  - Bloom threshold is 1.0 on a half-float 4× MSAA target, so only colours built with `GLOW` (visors, thruster cores, reactor rings, sparks, aviation lights) or emissive above 1.0 bloom. A new glowing part should use `glowColor()`; anything else should use `metal()`.
+  - Bloom threshold is 1.0 on a half-float 4× MSAA target, so only colours pushed above it bloom: arena glow, sparks and aviation lights built with `GLOW`, and a bot's emissive finishes by their role's luminance (`GLOW_LUM` with `glowLum()`). On a bot only the visor, the thruster nozzles and an exposed reactor core bloom; coolant and plasma trim and the plumes glow just under the threshold. A new glowing bot part picks one of those finishes; anything else should use `metal()`.
   - Reflections come from a PMREM-baked studio environment (`createEnvironment`), built once at startup and shared by every arena.
   - Distant megastructures use their own reduced haze (`HAZE`), so they stay visible through `FogExp2`.
   - The tuning panel has a `Selective bloom` toggle for comparison and for weak GPUs.
