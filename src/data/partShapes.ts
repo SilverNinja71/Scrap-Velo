@@ -18,7 +18,9 @@ import type { SocketType } from './parts';
  * rims, blade edges), `hot` plasma orange and `cool` coolant cyan: they glow but never bloom. `reactor` is
  * the core's plasma heart (cores only): trim like `hot` until its chest plate shears at 100 %, then the one
  * part of the hull that blooms. Thruster ports get a heat-coloured nozzle and plume. Budget: every
- * combination of parts stays under 4,000 triangles (tests/assembler.test.ts).
+ * combination of parts stays under 4,000 triangles (tests/assembler.test.ts). Faces of different finishes
+ * that face the same way never share a plane where they overlap, which would z-fight
+ * (tests/part-zfight.test.ts).
  *
  * Damage stages (Arena & Feel §2): at 50 % Instability the pauldron caps over the shoulder balls shear
  * (sh: 1); at 100 % the core's chest plate shears off a recessed reactor (the `reactor` finish), and the leg
@@ -129,7 +131,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.36, 0.26, 0.34], [0, 0.22, 0], 'primary'),
       wedge([0.38, 0.08, 0.18], [0, 0.32, -0.1], 'secondary', { t: [0.8, 0.5] }),
       block([0.3, 0.05, 0.04], [0, 0.22, -0.17], 'glow'),
-      wedge([0.28, 0.08, 0.14], [0, 0.1, -0.1], 'frame', { t: [0.7, 0.8] }),
+      wedge([0.28, 0.08, 0.14], [0, 0.1, -0.105], 'frame', { t: [0.7, 0.8] }),
       tube(0.014, 0.28, [0.17, 0.38, 0.08], 'frame', { r: [-15, 0, -14], t: 0.4, n: 4, mx: true }),
     ],
   },
@@ -217,8 +219,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       ring(0.1, 0.025, [0, 0.26, 0.25], 'frame', { r: [90, 0, 0], n: 8 }),
       ring(0.1, 0.025, [0, 0.52, 0.25], 'frame', { r: [90, 0, 0], n: 8 }),
       wedge([0.26, 0.04, 0.5], [0.46, 0.58, 0.16], 'secondary', { r: [0, -110, -10], t: [0.3, 1], mx: true }),
-      // Down onto the frame, so the neck stays put when the shell shears.
-      block([0.4, 0.12, 0.3], [0, 0.64, 0], 'frame'),
+      // Down onto the frame, so the neck stays put when the shell shears; its back 0.005 inside the shell's.
+      block([0.4, 0.12, 0.29], [0, 0.64, 0], 'frame'),
       shoulderAxle(0.235, 0.44, 0.52),
     ],
     ports: [{ p: [0.14, 0.24, 0.32], d: [0, -0.4, 1], s: 0.06, mx: true }],
@@ -232,8 +234,9 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.08, 0.6, 0.72], [0.52, 0.4, 0], 'secondary', { mx: true }),
       block([1.0, 0.08, 0.1], [0, 0.76, 0.3], 'secondary'),
       slats([0.6, 0.16, 0.4], [0, 0.06, 0], 'dark', { n: 4 }),
-      // The grate's housing: holds the lower vanes and sits on the hip.
-      block([0.56, 0.2, 0.3], [0, 0.03, 0.02], 'dark'),
+      // The grate's housing: holds the lower vanes and sits on the hip, its sides 0.005 or more off every hip
+      // block's.
+      block([0.55, 0.2, 0.3], [0, 0.03, 0.02], 'dark'),
       slats([0.36, 0.2, 0.06], [0, 0.36, -0.37], 'reactor', { n: 3 }),
       // The furnace mouth the vents sit in, bared when the shell shears.
       block([0.4, 0.24, 0.08], [0, 0.36, -0.31], 'reactor'),
@@ -268,8 +271,9 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.62, 0.05, 0.08], [0, 0.42, -0.32], 'dark'),
       block([0.62, 0.05, 0.08], [0, 0.6, -0.3], 'dark'),
       block([0.06, 0.46, 0.36], [0.32, 0.42, -0.1], 'dark', { mx: true }),
-      // The plasma sphere is bare from the start, so the yoke over the neck collar is what goes at 100 %.
-      block([0.86, 0.14, 0.4], [0, 0.7, 0.04], 'primary', { sh: 2 }),
+      // The plasma sphere is bare from the start, so the yoke over the neck collar (topping it by 0.005) is
+      // what goes at 100 %.
+      block([0.86, 0.15, 0.4], [0, 0.7, 0.04], 'primary', { sh: 2 }),
       block([0.42, 0.2, 0.32], [0, 0.06, 0.04], 'secondary'),
       tube(0.08, 0.1, [0, 0.72, 0.04], 'frame', { n: 8 }),
       shoulderAxle(0.32, 0.52, 0.56),
@@ -344,7 +348,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
       wedge([0.22, 0.04, 0.3], [0.12, -0.24, -0.12], 'secondary', { t: [0.6, 1] }),
       wedge([0.025, 0.05, 0.24], [0.09, -0.36, -0.34], 'hot', { t: [0.3, 0.3] }),
       wedge([0.025, 0.05, 0.24], [0.15, -0.36, -0.34], 'hot', { t: [0.3, 0.3] }),
-      tube(0.05, 0.18, [0.21, -0.36, 0.02], 'primary', { r: ALONG_Z, n: 8 }),
+      tube(0.05, 0.18, [0.21, -0.36, 0.025], 'primary', { r: ALONG_Z, n: 8 }),
     ],
   },
   arml_scrap_flak: {
@@ -371,7 +375,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
   armr_rail_lance: {
     shapes: [
       ...shoulderJoint(),
-      block([0.16, 0.16, 0.3], [0.12, -0.34, -0.02], 'primary'),
+      block([0.17, 0.16, 0.3], [0.12, -0.34, -0.02], 'primary'),
       wedge([0.035, 0.05, 0.7], [0.08, -0.34, -0.45], 'frame', { t: [0.4, 0.5] }),
       wedge([0.035, 0.05, 0.7], [0.16, -0.34, -0.45], 'frame', { t: [0.4, 0.5] }),
       ring(0.07, 0.018, [0.12, -0.34, -0.3], 'cool', { n: 8 }),
@@ -398,7 +402,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
   armr_ion_blaster: {
     shapes: [
       ...shoulderJoint(),
-      block([0.16, 0.16, 0.44], [0.12, -0.34, -0.14], 'primary'),
+      block([0.17, 0.16, 0.44], [0.12, -0.34, -0.14], 'primary'),
       tube(0.04, 0.2, [0.12, -0.34, -0.44], 'frame', { r: ALONG_Z, n: 8 }),
       wedge([0.014, 0.08, 0.06], [0.12, -0.23, -0.06], 'cool', { t: [1, 0.5] }),
       wedge([0.014, 0.08, 0.06], [0.12, -0.23, -0.14], 'cool', { t: [1, 0.5] }),
@@ -425,14 +429,14 @@ export const PART_SHAPES: Record<string, PartShape> = {
       wedge([0.2, 0.16, 0.12], [0.2, -0.6, -0.12], 'secondary', { t: [0.7, 0.6], mx: true, sh: 2 }),
       block([0.18, 0.34, 0.2], [0.2, -0.76, 0.04], 'frame', { mx: true }),
       tube(0.08, 0.24, [0.2, -0.74, 0.18], 'dark', { t: 0.8, n: 8, mx: true }),
-      wedge([0.22, 0.1, 0.36], [0.2, -0.95, -0.04], 'primary', { t: [0.7, 0.6], mx: true }),
+      wedge([0.22, 0.1, 0.36], [0.2, -0.95, -0.035], 'primary', { t: [0.7, 0.6], mx: true }),
     ],
     ports: [{ p: [0.2, -0.88, 0.2], d: [0, -0.7, 0.7], s: 0.07, mx: true }],
     anchors: { hip: [0, -0.12, 0] },
   },
   legs_reverse_joint: {
     shapes: [
-      block([0.56, 0.18, 0.4], [0, -0.18, 0], 'frame'),
+      block([0.54, 0.18, 0.39], [0, -0.18, 0], 'frame'),
       block([0.18, 0.34, 0.22], [0.2, -0.36, -0.08], 'primary', { r: [30, 0, 0], mx: true }),
       block([0.12, 0.38, 0.14], [0.2, -0.62, 0.06], 'frame', { r: [-35, 0, 0], mx: true }),
       tube(0.035, 0.3, [0.2, -0.5, 0.1], 'dark', { r: [-35, 0, 0], n: 5, mx: true }),
@@ -450,8 +454,8 @@ export const PART_SHAPES: Record<string, PartShape> = {
       block([0.22, 0.18, 0.4], [0.42, -0.36, 0.3], 'primary', { r: [0, 30, -25], mx: true }),
       block([0.1, 0.5, 0.1], [0.56, -0.7, -0.4], 'frame', { r: [0, 0, -12], mx: true }),
       block([0.1, 0.5, 0.1], [0.56, -0.7, 0.4], 'frame', { r: [0, 0, -12], mx: true }),
-      block([0.18, 0.08, 0.18], [0.62, -0.96, -0.44], 'dark', { mx: true }),
-      block([0.18, 0.08, 0.18], [0.62, -0.96, 0.44], 'dark', { mx: true }),
+      block([0.18, 0.08, 0.19], [0.62, -0.96, -0.44], 'dark', { mx: true }),
+      block([0.18, 0.08, 0.19], [0.62, -0.96, 0.44], 'dark', { mx: true }),
       tube(0.12, 0.12, [0, -0.42, 0], 'dark', { n: 8 }),
     ],
     ports: [{ p: [0, -0.49, 0], d: [0, -1, 0], s: 0.1 }],
@@ -543,7 +547,7 @@ export const PART_SHAPES: Record<string, PartShape> = {
   },
   shoulder_spike_pauldron: {
     shapes: [
-      block([0.2, 0.1, 0.18], [0.3, 0.02, -0.12], 'frame'),
+      block([0.2, 0.1, 0.18], [0.305, 0.02, -0.12], 'frame'),
       wedge([0.34, 0.14, 0.4], [0.5, 0.06, -0.3], 'primary', { r: [0, 0, -25], t: [0.8, 0.6] }),
       wedge([0.06, 0.06, 0.14], [0.44, 0.18, -0.38], 'secondary', { r: [90, 0, 0], t: [0.1, 0.1] }),
       wedge([0.06, 0.06, 0.14], [0.58, 0.12, -0.3], 'secondary', { r: [90, 0, -25], t: [0.1, 0.1] }),

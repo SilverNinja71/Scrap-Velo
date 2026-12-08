@@ -166,6 +166,18 @@ const cube = (x: number, y: number, z: number, h = 0.5): Points => {
   for (const dx of [-h, h]) for (const dy of [-h, h]) for (const dz of [-h, h]) a.push(x + dx, y + dy, z + dz);
   return new Float64Array(a);
 };
+/** A unit cube turned 45° about z, centred at (x, y, 0). */
+const turnedCube = (x: number, y: number): Points => {
+  const raw = cube(0, 0, 0);
+  const out = new Float64Array(raw.length);
+  const c = Math.SQRT1_2;
+  for (let k = 0; k < raw.length; k += 3) {
+    out[k] = c * raw[k] - c * raw[k + 1] + x;
+    out[k + 1] = c * raw[k] + c * raw[k + 1] + y;
+    out[k + 2] = raw[k + 2];
+  }
+  return out;
+};
 
 describe('part connectivity (no floating shapes at rest or at any damage stage)', () => {
   it('measures gaps exactly (GJK on convex hulls) and splits rings, slats and barrels into their solids', () => {
@@ -175,16 +187,13 @@ describe('part connectivity (no floating shapes at rest or at any damage stage)'
     expect(hullDistance(cube(0, 0, 0), cube(0.3, 0.2, 0.1))).toBe(0);
     expect(hullDistance(cube(0, 0, 0), new Float64Array([0.1, 0.2, 0.3]))).toBe(0);
     expect(hullDistance(cube(0, 0, 0), new Float64Array([0.5, 0.5, 2]))).toBeCloseTo(1.5, 9);
-    // A 45°-turned cube: its box overlaps the other cube's, its hull is 0.05 away.
-    const turned = new Float64Array(cube(0, 0, 0).length);
-    const c = Math.SQRT1_2;
-    const raw = cube(0, 0, 0);
-    for (let k = 0; k < raw.length; k += 3) {
-      turned[k] = c * raw[k] - c * raw[k + 1] + 1.5 + 0.05;
-      turned[k + 1] = c * raw[k] + c * raw[k + 1];
-      turned[k + 2] = raw[k + 2];
-    }
-    expect(hullDistance(cube(0, 0, 0), turned)).toBeCloseTo(1.05 - Math.SQRT1_2, 9);
+    // A 45°-turned cube with an edge towards the other cube's face: 1.05 - √½ away, as far as its box is.
+    expect(hullDistance(cube(0, 0, 0), turnedCube(1.55, 0))).toBeCloseTo(1.05 - Math.SQRT1_2, 9);
+    // Turned and centred at (1, 1, 0), its box overlaps the other cube's (box distance 0), but its hull is
+    // √½ - ½ away: its face x + y = 2 - √½ against the other cube's edge at x = y = ½.
+    const diagonal = turnedCube(1, 1);
+    expect(new Box3().setFromArray(diagonal).intersectsBox(new Box3().setFromArray(cube(0, 0, 0)))).toBe(true);
+    expect(hullDistance(cube(0, 0, 0), diagonal)).toBeCloseTo(Math.SQRT1_2 - 0.5, 9);
     const at = (s: ShapeSpec) => shapePieces(s, placement(s.p, s.r), false, s.k).length;
     expect(at({ k: 'ring', s: [0.3, 0.05, 0], p: [0, 0, 0], f: 'frame', n: 10 })).toBe(10);
     expect(at({ k: 'slats', s: [0.3, 0.2, 0.1], p: [0, 0, 0], f: 'dark', n: 4 })).toBe(4);
