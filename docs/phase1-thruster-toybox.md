@@ -45,7 +45,7 @@ The default arena (`src/arenas/thrusterToybox.ts`) is a 96 m deck around a 32 m 
 
 The sparring dummies (`src/game/sandbox.ts`, behaviour in the tuning panel) are scripted, not the Phase 2 AI:
 
-- **spar**, the default, keeps 8–14 m away until you ram one of them. Then, for 8 s after your last ram, they take turns ramming back, but only at you standing still on the deck (for half a second): a moving or hopping target could be met at an angle or in the air and carried much further. Each picks, of sixteen lanes through you, the one it is closest to lining up on where its ram, modelled tick by tick with bounces, leaves you on the deck. It lines up 9 m out on it without walking into you and boosts in, never through another bot.
+- **spar**, the default, keeps 8–14 m away until you ram one of them. Then, for 8 s after your last ram, they take turns ramming back, but only at you standing still on the deck (for half a second): a moving or hopping target could be met at an angle or in the air and carried much further. Each picks, of sixteen lanes through you, the one it is closest to lining up on where its ram, modelled tick by tick with bounces, leaves you on the deck. It lines up 9 m out on it without walking into you and boosts in between the 1 s and 2 s marks of its 3 s turn, never through another bot. Most turns pass without a ram: about one in ten does on a Strider standing on the deck, mostly the Anvil dummy's.
 - **strafe** circles you on the deck with side-step boosts.
 - **hover** holds a few metres over its spawn.
 - **idle** stands still.
