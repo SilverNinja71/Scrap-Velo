@@ -3,6 +3,7 @@ import { facingDir, profileOf, yawOf, type Bot } from './bot';
 import { DT, HARD_SPEED_CAP } from './constants';
 import { addHeat, thrustersOnline } from './heat';
 import type { BotIntent } from './intent';
+import type { Tuning } from './tuning';
 import type { World } from './world';
 
 /**
@@ -178,7 +179,7 @@ export function bufferBoost(w: World, bot: Bot): void {
 /**
  * Quick-boost dash (Master Design controls: "Shift: sharp burst in movement direction; costs 25% Heat"). The direction:
  * - Soft-locked on a rival in play within boostLockRange, with the stick neutral or within boostLockConeDeg of
- *   the bearing to it: a lead at the rival (lockLead), so the boost is a boost-ram that connects.
+ *   the bearing to it: the heading lockLead gives for a boost-ram on the rival, if it gives one.
  * - Otherwise the stick, level (Space pressed on the same tick as Shift tilts it up by boostClimb; a Space
  *   held from earlier does not, so W+Shift while hovering stays level); with no stick, the aim.
  * Near the ceiling its upward part fades with thinAir. Velocity along it is raised to boostSpeed × boostMult
@@ -232,12 +233,15 @@ export function quickBoost(
 }
 
 /**
- * The lead for a lock-aimed quick-boost, written to `out`; false when it does not apply (no lock, the rival is
- * out or beyond boostLockRange, or the stick points more than boostLockConeDeg off the horizontal bearing to
- * it). It aims at where the rival will be after the flight time (dist / boostSpeed, at most 0.5 s), raised by
- * boostLockGravComp of the fall over that time, and off by the drift of the bot's own motion across the boost,
- * which the boost keeps (boostKeepPerp): a strafing, rising or falling attacker still connects. On the ground it
- * never points down.
+ * The heading for a lock-aimed quick-boost, written to `out`; false when it does not apply (no lock, the rival is
+ * out, closer than 1 mm or beyond boostLockRange, or the stick points more than boostLockConeDeg off the
+ * horizontal bearing to it) or there is no heading to fly, as for a rival standing straight below a grounded bot.
+ * It aims at the lead point, where the rival will be after dist / `boostSpeed` (at most 0.5 s), raised by
+ * boostLockGravComp of the fall over that time. The boost keeps boostKeepPerp of the bot's motion across its
+ * heading, which carries the bot off the heading as it flies, so the heading is aimed off the other way by
+ * boostKeepPerp × that motion × the time boostFlightTime gives for the flight along the heading to the lead
+ * point (no cap). On the ground, where the boost cannot dive (quickBoost), neither the lead nor the heading
+ * points down, so the drift is worked out across a heading the boost can fly.
  */
 function lockLead(
   w: World,
@@ -263,16 +267,37 @@ function lockLead(
   const tl = Math.min(0.5, dist / Math.max(1e-3, boostSpeed));
   lead.copy(toLock).addScaledVector(tgt.vel, tl);
   lead.y += 0.5 * m.gravity * m.boostLockGravComp * tl * tl;
+  if (bot.grounded && lead.y < 0) lead.y = 0;
   if (lead.lengthSq() <= 1e-6) return false;
-  // Over the flight the kept motion across the heading carries the bot boostKeepPerp × v⊥ × tl off it: aim that far
-  // the other way. The motion across depends on the heading, so settle it in two passes.
+  // Over the flight the kept motion across the heading carries the bot boostKeepPerp × v⊥ × t off it (drag and
+  // gravity aside), t being the boost's flight time along the heading to the lead point: aim that far the other
+  // way. The motion across depends on the heading, so settle it in two passes.
+  const cruise = m.boostCruiseOverRun * profileOf(bot).maxGroundSpeed;
   out.copy(lead);
   for (let pass = 0; pass < 2; pass++) {
     out.normalize();
-    drift.copy(bot.vel).addScaledVector(out, -bot.vel.dot(out)).multiplyScalar(m.boostKeepPerp * tl);
+    const t = boostFlightTime(m, boostSpeed, cruise, Math.max(0, lead.dot(out)));
+    drift.copy(bot.vel).addScaledVector(out, -bot.vel.dot(out)).multiplyScalar(m.boostKeepPerp * t);
     out.copy(lead).sub(drift);
+    if (bot.grounded && out.y < 0) out.y = 0;
   }
   return out.lengthSq() > 1e-6;
+}
+
+/**
+ * Seconds a quick-boost takes to carry the bot `d` m along its heading: at `speed` through boostWindow, then
+ * slowing at boostSettle to `cruise` (integrate's settle), then at cruise. With no settle, or a cruise no slower
+ * than `speed`, it stays at `speed`. Drag and gravity are left out.
+ */
+function boostFlightTime(m: Tuning['movement'], speed: number, cruise: number, d: number): number {
+  const v = Math.max(1e-3, speed);
+  const inWindow = v * m.boostWindow;
+  const rate = m.boostSettle;
+  if (d <= inWindow || rate <= 0 || cruise >= v) return d / v;
+  const settle = (v * v - cruise * cruise) / (2 * rate);
+  const rest = d - inWindow;
+  if (rest <= settle) return m.boostWindow + (v - Math.sqrt(v * v - 2 * rate * rest)) / rate;
+  return m.boostWindow + (v - cruise) / rate + (rest - settle) / Math.max(1e-3, cruise);
 }
 
 export function airBrakeDodge(w: World, bot: Bot, move: Vector3, moveAmt: number): boolean {
