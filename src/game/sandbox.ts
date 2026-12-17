@@ -323,7 +323,7 @@ export class Sandbox {
         // without a ram. While a ram plays out the other dummies hold still (recover aside), so nobody walks into the
         // carry safeRam cleared. No walk steers into the player (keepClear) or heads home straight through them
         // (walkTo), and a dummy flying home from off the deck steers for a point beside the player when the player is
-        // near its way (recover).
+        // near its way and that point, on the side it keeps, is over the deck (recover).
         if (this.rammer >= 0 && this.rammer !== id) break;
         const turnLen = TICK_RATE * 3;
         const active = w.tick < this.provokedUntil && Math.floor(w.tick / turnLen) % Math.max(1, w.bots.length - 1) === id - 1;
@@ -704,9 +704,9 @@ export class Sandbox {
     const clear = SPAR_CLEAR + profileOf(me).radius + profileOf(p).radius;
     let to = home;
     if (Math.hypot(px - (gx / gl) * s, pz - (gz / gl) * s) < clear) {
-      // The landing point: `clear` from the player to its left, (lx, lz), or right as seen from `me` (k > 0: left).
-      // Kept from tick to tick: chosen afresh, it would flip each time the dummy crossed the line from home to a
-      // player past home.
+      // The landing point: `clear` from the player to its left, (lx, lz), or right as seen from `me` (k > 0: left),
+      // recomputed each tick. The side is kept from tick to tick (landSide): chosen afresh, it would flip each time
+      // the dummy crossed the line from home to a player past home.
       const pl = Math.hypot(px, pz) || 1e-6;
       const lx = (pz / pl) * clear;
       const lz = (-px / pl) * clear;

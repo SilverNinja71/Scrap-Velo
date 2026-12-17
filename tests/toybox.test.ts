@@ -385,7 +385,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
 
   it('safeRam judges another bot on the deck by its whole slide, and one over its run speed by its skid first', () => {
     // The clear lane, the Ripper 8 m along the carry. 3 m off its line (inside the 4.13 m it must keep) sliding away at
-    // 12 m/s, it comes to rest 4.93 m off, but crosses the strip first. 9 m off sliding toward it at 20 m/s, over its
+    // 12 m/s, it comes to rest 4.93 m off, but starts inside the strip. 9 m off sliding toward it at 20 m/s, over its
     // 16.7 m/s run speed, it skids (groundSkid) down to run speed and comes to rest 3.74 m off; friction alone
     // (speed / groundFriction) would put it 5.67 m off.
     for (const [off, speed] of [[3, -12], [9, 20]] as const) {
@@ -826,6 +826,36 @@ describe('sparring dummies (game/sandbox.ts)', () => {
       const to = (side === 0 ? home.clone() : point(side)).sub(dummy.pos).setY(0).normalize();
       const stick = sb.intents[2].move;
       expect(stick.dot(to) / stick.length(), `(${x}, ${z}): the stick toward ${['the right point', 'home', 'the left point'][side + 1]}`).toBeGreaterThan(0.999);
+    }
+  });
+
+  it("a 'spar' dummy flying home does not switch sides while neither point beside the player is over the deck", () => {
+    // The Anvil dummy (bot 2, home 25 m out on +x) airborne over nothing at (53.5, 14.8), beyond the deck's outer
+    // corner near 15°, and a Strider at that corner, (47, 13), on its way home. Home is right of the line from the
+    // dummy, and both points 4.5 m (plus both radii) to either side of the player, square to that line, are off the
+    // deck: it makes for home, keeping the right side. Then at (43, 15.5) the right point is over the deck and the left
+    // one over nothing: it makes for the right one. Had it switched at the corner, it would keep the left side and make
+    // for home. Each spot holds with the player moved up to 0.2 m either way.
+    const sb = new Sandbox();
+    const w = sb.world;
+    const [player, , dummy] = w.bots;
+    const home = w.arena.spawns[4].pos;
+    tick(sb, TICK_RATE / 4);
+    dummy.pos.set(53.5, 1, 14.8);
+    dummy.prevPos.copy(dummy.pos);
+    dummy.vel.set(0, 0, 0);
+    dummy.grounded = false;
+    const clear = 4.5 + profileOf(dummy).radius + profileOf(player).radius;
+    for (const [x, z, side, deck] of [[47, 13, 0, [false, false]], [43, 15.5, -1, [false, true]]] as const) {
+      place(sb, 0, x, z);
+      expect(floorUnder(w, x, player.pos.y, z), `(${x}, ${z}): the player on the deck`).toBe(true);
+      const sight = new Vector3(x - dummy.pos.x, 0, z - dummy.pos.z).normalize();
+      const point = (k: number) => new Vector3(x + sight.z * clear * k, 0, z - sight.x * clear * k);
+      expect([1, -1].map((k) => floorUnder(w, point(k).x, player.pos.y, point(k).z)), `(${x}, ${z}): left and right points over the deck`).toEqual(deck);
+      sb.beforeStep();
+      const to = (side === 0 ? home.clone() : point(side)).sub(dummy.pos).setY(0).normalize();
+      const stick = sb.intents[2].move;
+      expect(stick.dot(to) / stick.length(), `(${x}, ${z}): the stick toward ${side === 0 ? 'home' : 'the right point'}`).toBeGreaterThan(0.999);
     }
   });
 

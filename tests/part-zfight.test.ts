@@ -294,14 +294,24 @@ describe('no z-fighting: no patch over 1e-6 bot radii² where same-facing faces 
     expect(big[0]).toMatch(/: 0\.09000 radii²$/);
   });
 
-  it('faces of one material are seen where one is smooth-shaded', () => {
-    // In one plane, overlapping by half, the second's vertex normals bent 30° off its face (towards -y along its
-    // lower edge, +y along its upper), as on the flats of a smooth-shaded hexagonal tube: the gyro core's shoulder
-    // axle, whose top and bottom flats lay 1.96 mm off the spike pauldron's frame block's top and bottom.
-    const smooth = square(red, 0.5, 0, 0);
-    const bent = [0, 0, 1, 0, 1, 1].flatMap((up) => [0, up ? 0.5 : -0.5, Math.sqrt(0.75)]);
-    smooth.geometry.setAttribute('normal', new BufferAttribute(new Float32Array(bent), 3));
-    expect(zFights(scene(square(red, 0, 0, 0), smooth))).toHaveLength(1);
+  it('faces of one material are seen where one is smooth-shaded, listed first or second, bent 30° or 1° but not 0.05°', () => {
+    // In one plane, overlapping by half, one square's vertex normals bent off its face (towards -y along its lower
+    // edge, +y along its upper), as on the flats of a smooth-shaded hexagonal tube (30°): the gyro core's shoulder
+    // axle, whose top and bottom flats lay 1.96 mm off the spike pauldron's frame block's top and bottom. There the
+    // smooth face came first, as the core's meshes are traversed before the shoulder's. A face counts as smooth
+    // where a vertex normal is more than about 0.08° off it.
+    const smooth = (deg: number) => {
+      const m = square(red, 0.5, 0, 0);
+      const [sin, cos] = [Math.sin((deg * Math.PI) / 180), Math.cos((deg * Math.PI) / 180)];
+      const bent = [0, 0, 1, 0, 1, 1].flatMap((up) => [0, up ? sin : -sin, cos]);
+      m.geometry.setAttribute('normal', new BufferAttribute(new Float32Array(bent), 3));
+      return m;
+    };
+    for (const deg of [30, 1]) {
+      expect(zFights(scene(square(red, 0, 0, 0), smooth(deg))), `${deg}°, flat first`).toHaveLength(1);
+      expect(zFights(scene(smooth(deg), square(red, 0, 0, 0))), `${deg}°, smooth first`).toHaveLength(1);
+    }
+    expect(zFights(scene(square(red, 0, 0, 0), smooth(0.05))), '0.05°: flat').toEqual([]);
   });
 
   it('a patch counts by its summed overlap: a 0.1 square on the same square cut into 100 × 100 is one 0.01 patch, turned or not', () => {
@@ -329,8 +339,8 @@ describe('no z-fighting: no patch over 1e-6 bot radii² where same-facing faces 
     }
   });
 
-  // All 160 builds run in one test, which can outlast vitest's 5 s default on a busy machine (7.3 s in one full
-  // run with 8 busy loops added on a 4-core 2.3 GHz Xeon).
+  // All 160 builds run in one test: 2.3–2.6 s alone on a 4-core 2.3 GHz Xeon, and up to 7.3 s with 8 busy loops
+  // added. 30 s leaves a slow CI runner more room than the project's 20 s default (vite.config.ts).
   it('no build has a z-fighting patch', { timeout: 30_000 }, () => {
     const found = builds().flatMap(({ label, loadout }) => zFights(assembleBot(loadout, DEFAULT_PRESET.paint).root).map((z) => `${label}: ${z}`));
     expect(found).toEqual([]);

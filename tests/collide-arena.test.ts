@@ -157,33 +157,45 @@ describe('arena contacts (World.collideArena)', () => {
     }
   });
 
-  it('a step is measured from the highest top face the bot rests on: a Strider sunk through a 2 cm plate into the floor steps onto a ledge 25 cm above the plate at full speed, whichever collider is listed first', () => {
+  it('a step is measured from the highest top face the bot rests on: a Strider sunk through a 2 cm plate into the floor meets a ledge 25 cm above the plate in its first tick and steps onto it at full speed, in every collider order, the plate breakable or not', () => {
     // The floor's top is at y = 0, the plate's at 0.02 and the ledge's at 0.27, its face at z = -8. Placed 3 cm deep in
     // the plate, 0.8 m from the face and running at it at 16 m/s, the bot meets the edge in its first tick, in a pass
     // with both top faces in it: the edge is 25 cm above the plate's top, 27 cm above the floor's and 28 cm above the
-    // bot's lowest point.
+    // bot's lowest point. All six orders: with the floor listed first, its contact lifts the bot before the edge is
+    // checked, and only with the ledge first does the choice between the two top faces decide the step. A breakable
+    // plate the bot does not break (it is not launched) is stood on like any other.
     const h = 0.02 + 0.25;
     const floor: ColliderDef = { shape: 'box', center: [0, -1, 0], half: [40, 1, 40] };
-    const plate: ColliderDef = { shape: 'box', center: [0, 0.01, 16], half: [40, 0.01, 24] };
+    const solid: ColliderDef = { shape: 'box', center: [0, 0.01, 16], half: [40, 0.01, 24] };
     const ledge: ColliderDef = { shape: 'box', center: [0, (h - 0.4) / 2, -12], half: [40, (h + 0.4) / 2, 4] };
-    for (const colliders of [[floor, plate, ledge], [ledge, plate, floor]]) {
-      const at = colliders[0] === floor ? 'floor listed first' : 'ledge listed first';
-      const w = oneBot(arenaOf(colliders));
-      const b = w.bots[0];
-      const r = profileOf(b).radius;
-      placeBot(w, 0, [0, r - 0.01, -7.2], [0, 0, -16]);
-      let onTop = -1;
-      let top = b.pos.y;
-      let least = Infinity;
-      for (let k = 0; k < TICK_RATE / 4; k++) {
-        run(w, 1, (_t, i) => i[0].move.set(0, 0, -1));
-        top = Math.max(top, b.pos.y);
-        if (onTop < 0) least = Math.min(least, Math.hypot(b.vel.x, b.vel.z));
-        if (onTop < 0 && b.pos.z < -8 && b.pos.y > h + r - 0.02) onTop = k;
+    const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    for (const plate of [solid, { ...solid, breakable: { thresholdMph: 5 } }]) {
+      for (const order of orders) {
+        const colliders = order.map((k) => [floor, plate, ledge][k]);
+        const at = `${order.map((k) => ['floor', 'plate', 'ledge'][k]).join(', ')}${plate.breakable ? ', the plate breakable' : ''}`;
+        const w = oneBot(arenaOf(colliders));
+        const b = w.bots[0];
+        const r = profileOf(b).radius;
+        placeBot(w, 0, [0, r - 0.01, -7.2], [0, 0, -16]);
+        let onTop = -1;
+        let top = b.pos.y;
+        let least = Infinity;
+        let first = NaN;
+        for (let k = 0; k < TICK_RATE / 4; k++) {
+          run(w, 1, (_t, i) => i[0].move.set(0, 0, -1));
+          if (k === 0) first = b.pos.y;
+          top = Math.max(top, b.pos.y);
+          if (onTop < 0) least = Math.min(least, Math.hypot(b.vel.x, b.vel.z));
+          if (onTop < 0 && b.pos.z < -8 && b.pos.y > h + r - 0.02) onTop = k;
+        }
+        expect(w.broken.some(Boolean), at).toBe(false);
+        // Met in the first tick, the edge lifts the bot's lowest point to 3.25 cm, past the plate's top; met later (from
+        // 10 cm further back), the first tick leaves it on the plate, at 2 cm, and only the plate's top is in the pass.
+        expect(first - r, `${at}: its lowest point after the first tick`).toBeGreaterThan(0.025);
+        expect(onTop, at).toBeGreaterThanOrEqual(0);
+        expect(top, at).toBeLessThan(h + r + 0.01); // not thrown
+        expect(least, at).toBeGreaterThan(0.98 * 16); // 99 %
       }
-      expect(onTop, at).toBeGreaterThanOrEqual(0);
-      expect(top, at).toBeLessThan(h + r + 0.01); // not thrown
-      expect(least, at).toBeGreaterThan(0.98 * 16); // 99 %
     }
   });
 
