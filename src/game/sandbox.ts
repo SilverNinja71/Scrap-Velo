@@ -118,6 +118,11 @@ export class Sandbox {
   private orbit: number[] = [];
   /** Per-dummy: whether it has been airborne over nothing since it last stood on the ground (recover). */
   private recovering: boolean[] = [];
+  /**
+   * Per-dummy, until it lands: the side of the player recover makes for, as seen from the dummy (1 left, -1 right;
+   * doubled once it has switched sides; 0 before it has chosen).
+   */
+  private landSide: number[] = [];
   /** Per-dummy tick of its last 'spar' boost-ram, which it drives through for a second. */
   private rammedAt: number[] = [];
   /** Per-dummy flat direction it means to ram the player along this turn (pickLane), and whether it found one. */
@@ -184,6 +189,7 @@ export class Sandbox {
     this.orbit[b.id] = b.id % 2 === 0 ? 1 : -1;
     this.rammedAt[b.id] = -Infinity;
     this.recovering[b.id] = false;
+    this.landSide[b.id] = 0;
     this.lane[b.id] = new Vector3(0, 0, -1);
     this.laneOk[b.id] = false;
     this.laneTurn[b.id] = -1;
@@ -230,6 +236,7 @@ export class Sandbox {
     this.rammer = -1;
     this.rammedAt.fill(-Infinity);
     this.recovering.fill(false);
+    this.landSide.fill(0);
     this.laneTurn.fill(-1);
   }
 
@@ -315,8 +322,8 @@ export class Sandbox {
         // nobody else in the way of either and nobody else in the air or thrown (safeRam), so a turn may pass
         // without a ram. While a ram plays out the other dummies hold still (recover aside), so nobody walks into the
         // carry safeRam cleared. No walk steers into the player (keepClear) or heads home straight through them
-        // (walkTo), and a dummy flying home from off the deck steers for a point beside the player, over the deck,
-        // when the player is near its way and there is one (recover).
+        // (walkTo), and a dummy flying home from off the deck steers for a point beside the player when the player is
+        // near its way (recover).
         if (this.rammer >= 0 && this.rammer !== id) break;
         const turnLen = TICK_RATE * 3;
         const active = w.tick < this.provokedUntil && Math.floor(w.tick / turnLen) % Math.max(1, w.bots.length - 1) === id - 1;
@@ -666,12 +673,16 @@ export class Sandbox {
   /**
    * Airborne over nothing (knocked off the deck), and from then until it lands: fly home on the thrusters while they
    * are online, jetting up only while over nothing. While the player is within SPAR_CLEAR (plus both radii, flat)
-   * of the way home, it flies instead for the point that far to the side of the player: on the side the way home
-   * passes it on, or on the other side if only that one is over the deck (if neither is, home). It never steers
-   * toward a player closer than SPAR_CLEAR.
+   * of the way home, it flies instead for the point that far to one side of the player, square to the line from
+   * `me`: first on the side of that line home is on, kept until it lands (landSide). It switches once to the other
+   * side, when the point on its side is over nothing and the other is over the deck; while the point on its side is
+   * over nothing, it flies home. It never steers toward a player closer than SPAR_CLEAR.
    */
   private recover(me: Bot, it: BotIntent, home: Vector3): void {
-    if (me.grounded) this.recovering[me.id] = false;
+    if (me.grounded) {
+      this.recovering[me.id] = false;
+      this.landSide[me.id] = 0;
+    }
     if (me.grounded || me.overheat > 0) return;
     this.probe.copy(me.pos);
     const deck = castRay(this.world.arena, this.probe, DOWN, 60, this.world.broken, this.hit) && me.pos.y > home.y - 3;
@@ -694,12 +705,21 @@ export class Sandbox {
     let to = home;
     if (Math.hypot(px - (gx / gl) * s, pz - (gz / gl) * s) < clear) {
       // The landing point: `clear` from the player to its left, (lx, lz), or right as seen from `me` (k > 0: left).
+      // Kept from tick to tick: chosen afresh, it would flip each time the dummy crossed the line from home to a
+      // player past home.
       const pl = Math.hypot(px, pz) || 1e-6;
-      const lx = pz / pl;
-      const lz = -px / pl;
-      const k = px * gz - pz * gx < 0 ? clear : -clear;
-      if (this.floorAt(p.pos.x + lx * k, p.pos.y, p.pos.z + lz * k)) to = this.aim.set(p.pos.x + lx * k, p.pos.y, p.pos.z + lz * k);
-      else if (this.floorAt(p.pos.x - lx * k, p.pos.y, p.pos.z - lz * k)) to = this.aim.set(p.pos.x - lx * k, p.pos.y, p.pos.z - lz * k);
+      const lx = (pz / pl) * clear;
+      const lz = (-px / pl) * clear;
+      let side = this.landSide[me.id] || (px * gz - pz * gx < 0 ? 1 : -1);
+      let k = Math.sign(side);
+      let over = this.floorAt(p.pos.x + lx * k, p.pos.y, p.pos.z + lz * k);
+      if (!over && Math.abs(side) === 1 && this.floorAt(p.pos.x - lx * k, p.pos.y, p.pos.z - lz * k)) {
+        k = -k;
+        side = 2 * k;
+        over = true;
+      }
+      this.landSide[me.id] = side;
+      if (over) to = this.aim.set(p.pos.x + lx * k, p.pos.y, p.pos.z + lz * k);
     }
     this.steerTo(me, it, to, 1);
     this.awayFrom(me, p, it);

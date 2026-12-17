@@ -371,6 +371,36 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     expect(high.ram(), 'the Ripper beside the way in of the Anvil in the air').toBe(false);
   });
 
+  it('safeRam refuses a ram while another bot on the deck, clear of the way, is still thrown or in hit-stun', () => {
+    // The clear lane, the Ripper at rest 10 m to the side of the carry but still launched (thrown), or in hit-stun,
+    // in which a bot on the ground has no grip at all: safeRam does not judge either by its slide (restOf).
+    for (const state of ['launched', 'in hit-stun'] as const) {
+      const lane = clearLane();
+      expect(lane.ripper.grounded).toBe(true);
+      if (state === 'launched') lane.ripper.launched = true;
+      else lane.ripper.hitstun = 0.25;
+      expect(lane.ram(), `the Ripper on the deck, ${state}`).toBe(false);
+    }
+  });
+
+  it('safeRam judges another bot on the deck by its whole slide, and one over its run speed by its skid first', () => {
+    // The clear lane, the Ripper 8 m along the carry. 3 m off its line (inside the 4.13 m it must keep) sliding away at
+    // 12 m/s, it comes to rest 4.93 m off, but crosses the strip first. 9 m off sliding toward it at 20 m/s, over its
+    // 16.7 m/s run speed, it skids (groundSkid) down to run speed and comes to rest 3.74 m off; friction alone
+    // (speed / groundFriction) would put it 5.67 m off.
+    for (const [off, speed] of [[3, -12], [9, 20]] as const) {
+      const lane = clearLane();
+      place(lane.sb, 3, lane.p.x + off, lane.p.z + 8);
+      lane.ripper.vel.set(-speed, 0, 0);
+      const at = `the Ripper ${off} m off the carry at ${speed} m/s toward it`;
+      expect(lane.ram(), at).toBe(false);
+      tick(lane.sb, 3 * TICK_RATE);
+      const left = lane.ripper.pos.x - lane.p.x;
+      if (speed < 0) expect(left, `${at}: came to rest`).toBeGreaterThan(4.13);
+      else expect(left, `${at}: came to rest`).toBeLessThan(4.13);
+    }
+  });
+
   it('safeRam judges another bot on the deck by where it slides to once it lets go of the stick', () => {
     // The Ripper on the deck 5 m to the side of the way in, or 5.5 m to the side of the carry 8 m past the player,
     // walking straight at it: at 12 m/s, holding still, it slides 1.93 m, to within 3.33 m of the way in and 4.13 m of
@@ -627,7 +657,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     return { gap, hits, out, jetOverDeck };
   }
 
-  it("a 'spar' dummy flying home from the void passes a player standing on its way without touching it, and jets only over nothing", () => {
+  it("a 'spar' dummy flying home from the void keeps off a player standing short of its home in four staged cases, and jets only over nothing", () => {
     // On 0be6425, flying straight home, the dummy touched the player in the first two cases, pushing it 1.76 m and
     // 0.80 m with no hit. In the last two it touches the player if recover keeps the part of its stick toward it.
     const cases: [string, number, number, number, number, number][] = [
@@ -643,6 +673,25 @@ describe('sparring dummies (game/sandbox.ts)', () => {
       expect(r.hits, at).toBe(0);
       expect(r.out, `${at}: dummy rang out`).toBe(false);
       expect(r.jetOverDeck, `${at}: ticks jetting over the deck`).toBe(0);
+    }
+  });
+
+  it("a 'spar' dummy flying home from the void keeps over 1 m off a player standing 0.5–3 m past its home on its bearing", { timeout: 20_000 }, () => {
+    // Every dummy dropped 8 m out at height 1 m, with a Strider, Anvil or Valkyrie player 0.5, 1, 2 or 3 m past its home:
+    // the least gap was 1.76 m. On c2978e3 the side it made for flipped each time it crossed the line from home to the
+    // player: all 36 came down on the player (least gap 0, no hit), the first a Strider 26 m out on dummy 2's bearing.
+    for (const dummy of [2, 1, 3]) {
+      const home = new Sandbox().world.arena.spawns[2 * dummy].pos;
+      for (const build of ['strider', 'anvil', 'valkyrie']) {
+        for (const past of [1, 0.5, 2, 3]) {
+          const r = recovery(build, dummy, Math.hypot(home.x, home.z) + past, 8, 1, 0);
+          const at = `${build} player ${past} m past dummy ${dummy}'s home`;
+          expect(r.gap, `${at}: least gap`).toBeGreaterThan(1);
+          expect(r.hits, at).toBe(0);
+          expect(r.out, `${at}: dummy rang out`).toBe(false);
+          expect(r.jetOverDeck, `${at}: ticks jetting over the deck`).toBe(0);
+        }
+      }
     }
   });
 
@@ -690,7 +739,7 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     for (const [id, t] of touches) expect(hits.some(([d, h]) => d === id && Math.abs(h - t) <= 12), `bot ${id} touched the player at t${t} with no ram`).toBe(true);
   });
 
-  it("a 'spar' dummy flying home from the void makes for the point beside a player on its way, on the side the way home passes", () => {
+  it("a 'spar' dummy flying home from the void makes for the point beside a player short of its home, on the side its way home passes", () => {
     // The Anvil dummy (bot 2, home 25 m out on +x) at rest at height 1 m over the void, 4 m out on +x; a Strider 22 m
     // out at a ±0.03, 0.66 m to one side of the straight way home, which passes it on the other side. The points 4.5 m
     // (plus both radii) to either side of the player, square to the line from the dummy, are both over the deck.
@@ -742,6 +791,41 @@ describe('sparring dummies (game/sandbox.ts)', () => {
       sb.beforeStep();
       const stick = sb.intents[2].move;
       expect(stick.dot(to) / stick.length(), `a ${a}: the stick toward the point over the deck`).toBeGreaterThan(0.99);
+    }
+  });
+
+  it("a 'spar' dummy flying home keeps the side of the player it chose, switching once where that side's point leaves the deck, never back", () => {
+    // The Anvil dummy (bot 2, home 25 m out on +x) airborne over nothing at (52, 0), beyond the rim, and a Strider moved
+    // between three spots near its way. At (40, -3) home is left of the line from the dummy and both points 4.5 m (plus
+    // both radii) to either side of the player, square to that line, are over the deck: it makes for the left one. At
+    // (46, 4) the left point is over nothing: it switches to the right one. At (46, -4) the right point is over nothing
+    // and the left one over the deck: it does not switch back, but makes for home. Once it has landed, a new recovery
+    // chooses afresh: back at (40, -3), the left one again.
+    const sb = new Sandbox();
+    const w = sb.world;
+    const [player, , dummy] = w.bots;
+    const home = w.arena.spawns[4].pos;
+    tick(sb, TICK_RATE / 4);
+    dummy.pos.set(52, 1, 0);
+    dummy.prevPos.copy(dummy.pos);
+    dummy.vel.set(0, 0, 0);
+    dummy.grounded = false;
+    const clear = 4.5 + profileOf(dummy).radius + profileOf(player).radius;
+    for (const [x, z, side, deck, landed] of [[40, -3, 1, [true, true], false], [46, 4, -1, [false, true], false], [46, -4, 0, [true, false], false], [40, -3, 1, [true, true], true]] as const) {
+      if (landed) {
+        dummy.grounded = true;
+        sb.beforeStep();
+        dummy.pos.set(52, 1, 0);
+        dummy.grounded = false;
+      }
+      place(sb, 0, x, z);
+      const sight = new Vector3(x - dummy.pos.x, 0, z - dummy.pos.z).normalize();
+      const point = (k: number) => new Vector3(x + sight.z * clear * k, 0, z - sight.x * clear * k);
+      expect([1, -1].map((k) => floorUnder(w, point(k).x, player.pos.y, point(k).z)), `(${x}, ${z}): left and right points over the deck`).toEqual(deck);
+      sb.beforeStep();
+      const to = (side === 0 ? home.clone() : point(side)).sub(dummy.pos).setY(0).normalize();
+      const stick = sb.intents[2].move;
+      expect(stick.dot(to) / stick.length(), `(${x}, ${z}): the stick toward ${['the right point', 'home', 'the left point'][side + 1]}`).toBeGreaterThan(0.999);
     }
   });
 
@@ -880,5 +964,33 @@ describe('sparring dummies (game/sandbox.ts)', () => {
     for (const d of sb.world.bots.slice(1)) expect(Math.hypot(d.pos.x - d.prevPos.x, d.pos.z - d.prevPos.z)).toBeLessThan(0.2);
     const d1 = sb.world.bots[1];
     expect(Math.hypot(d1.pos.x - home.x, d1.pos.z - home.z)).toBeLessThan(3);
+  });
+
+  it("a 'hover' dummy knocked into the void flies home, lands, and hovers again", { timeout: 20_000 }, () => {
+    // The Valkyrie dummy (bot 1) put 8 m out on its home's bearing at height 1 m, at rest. recover flies it home and
+    // lets go once it lands. Left recovering, it cut the jets each time the dummy left the deck: it only hopped, at
+    // most 2.88 m over its home.
+    const sb = new Sandbox();
+    sb.behavior = 'hover';
+    const w = sb.world;
+    const d = w.bots[1];
+    const home = w.arena.spawns[2].pos;
+    tick(sb, TICK_RATE / 4);
+    const a = Math.atan2(home.z, home.x);
+    d.pos.set(8 * Math.cos(a), 1, 8 * Math.sin(a));
+    d.prevPos.copy(d.pos);
+    d.vel.set(0, 0, 0);
+    d.grounded = false;
+    let landed = -1;
+    let peak = -Infinity;
+    for (let i = 0; i < 16 * TICK_RATE; i++) {
+      tick(sb, 1);
+      if (landed < 0 && d.grounded) landed = i;
+      if (landed >= 0) peak = Math.max(peak, d.pos.y);
+    }
+    expect(d.out, 'rang out').toBe(false);
+    expect(landed, 'landed').toBeGreaterThanOrEqual(0);
+    expect(Math.hypot(d.pos.x - home.x, d.pos.z - home.z), 'back over its home').toBeLessThan(3);
+    expect(peak - home.y, 'height over its home after landing').toBeGreaterThan(4);
   });
 });
