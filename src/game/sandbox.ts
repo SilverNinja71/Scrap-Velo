@@ -289,8 +289,8 @@ export class Sandbox {
       case 'idle':
         return;
       case 'hover': {
-        // Hop and hold the thrusters up to ~5 m over home, landing to cool off when hot: an aerial target
-        // that stays put.
+        // Jet while under 5 m over home for 3.5 s of every 6 s (it coasts on up to 8–10 m), landing in between
+        // and when hot to cool off: an aerial target that stays put.
         this.steerHome(me, it, home, 1);
         it.jet = me.overheat <= 0 && me.heat < 80 && me.pos.y < home.y + 5 && t % (TICK_RATE * 6) < TICK_RATE * 3.5;
         break;

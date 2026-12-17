@@ -47,7 +47,7 @@ The sparring dummies (`src/game/sandbox.ts`, behaviour in the tuning panel) are 
 
 - **spar**, the default, keeps 8–14 m away until you ram one of them. Then, for 8 s after your last ram, they take turns ramming back, one 3 s turn each, boosting between its 1 s and 2 s marks. They ram only at you standing still on the deck (for half a second), along a lane where the modelled ram leaves you on the deck and carries you past nobody else, and never while another bot is in the air or thrown. In two samples of about 600 runs, where a fresh Strider rammed the nearest dummy from a random spot 17–47.5 m out and then stood still, there were 2.4–2.6 ram-backs per ten turns: fewest from the Valkyrie dummy, most from the Ripper. A dummy knocked off the deck flies home on its thrusters. If you stand near its way, it makes for a point beside you over the deck, keeping to one side of you (it switches at most once), and otherwise flies home. In 7,416 staged recoveries, with you 16.8–47 m out within 0.2 rad of its bearing (up to 10 m past its home), no dummy touched you without a ram.
 - **strafe** circles you on the deck with side-step boosts.
-- **hover** holds a few metres over its spawn.
+- **hover** jets up over its spawn for 3.5 s of every 6 s, coasting on to 8–10 m up, and lands in between to cool off.
 - **idle** stands still.
 
 ## Known gaps
