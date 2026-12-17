@@ -318,7 +318,7 @@ describe('quick-boost aim and settle', () => {
         expect(straight.dir.y, `${p.id}, straight run, ${d} m`).toBe(0);
         expect(straight.dirOff, `${p.id}, straight run, ${d} m`).toBeLessThan(0.1);
         // Stick 31° off the bearing: the boost keeps 60 % of the run across its heading, and the lead allows for it.
-        // Converged, the lead puts the velocity within 0.001° of the bearing here; two passes left it 0.40–0.52° off.
+        // Converged, the lead puts the velocity within 0.001° of the bearing here; two passes left it 0.39–0.52° off.
         const diagonal = padBoost(p.id, d, [1, 0.6]);
         expect(diagonal.fromGround, `${p.id}, ${d} m`).toBe(true);
         expect(diagonal.dir.y, `${p.id}, diagonal run, ${d} m`).toBe(0);
@@ -378,7 +378,8 @@ describe('quick-boost aim and settle', () => {
   });
 
   it('with Space pressed on the Shift tick, a standing bot\'s locked boost rams a rival standing 8–16 m off, for every preset', () => {
-    // The heading tilts down against the share of the jump's lift the boost keeps (held level, it missed from 12 m).
+    // The heading tilts down against the share of the jump's lift the boost keeps (held level, it missed from 10 m,
+    // 12 m for the Ripper).
     for (const p of PRESETS) {
       for (const d of [8, 12, 16]) {
         for (const stick of [false, true]) {
