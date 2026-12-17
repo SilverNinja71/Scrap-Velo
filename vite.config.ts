@@ -12,5 +12,8 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // The sim sweeps take seconds, and a CI runner can take 1.5× as long as a dev machine or more: vitest's 5 s
+    // default timed out the Pages build. Tests that take longer still set their own timeout.
+    testTimeout: 20_000,
   },
 });

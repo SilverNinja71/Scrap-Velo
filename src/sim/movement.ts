@@ -21,6 +21,8 @@ const boostDir = new Vector3();
 const toLock = new Vector3();
 const lead = new Vector3();
 const drift = new Vector3();
+const heading = new Vector3();
+const lastTurn = new Vector3();
 
 /**
  * Thruster lift left at the bot's height: full up to thinAirStart below the arena's ceiling, fading to none
@@ -93,6 +95,8 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
 
   // Jump-jets: a jump off the ground, then one air-jump per airtime (Master Design: "hold to ascend; tap
   // for air-jump"). A later press in the same airtime starts the climb at once instead of bursting again.
+  // A quick-boost on the tick of a jump still counts as from the ground (quickBoost).
+  const fromGround = bot.grounded;
   if (pressed.jet && thr && bot.hitstun <= 0) {
     if (bot.grounded) {
       bot.vel.y = Math.max(bot.vel.y, m.jumpSpeed * p.jetMult);
@@ -127,10 +131,10 @@ export function applyControl(w: World, bot: Bot, intent: BotIntent, pressed: Edg
   // (a fast double-tap; a press made during a hit-stop, replayed on its first free tick, while the frozen
   // cooldown still runs).
   if (pressed.boost) {
-    if (!quickBoost(w, bot, intent, move, moveAmt, pressed.jet)) bufferBoost(w, bot);
+    if (!quickBoost(w, bot, intent, move, moveAmt, pressed.jet, fromGround)) bufferBoost(w, bot);
   } else if (bot.boostQueue > 0 && bot.boostCooldown <= 0) {
     bot.boostQueue = 0;
-    quickBoost(w, bot, intent, move, moveAmt, pressed.jet);
+    quickBoost(w, bot, intent, move, moveAmt, pressed.jet, fromGround);
   }
 
   // Thruster dash along aim (dives).
@@ -182,6 +186,8 @@ export function bufferBoost(w: World, bot: Bot): void {
  *   the bearing to it: the heading lockLead gives for a boost-ram on the rival, if it gives one.
  * - Otherwise the stick, level (Space pressed on the same tick as Shift tilts it up by boostClimb; a Space
  *   held from earlier does not, so W+Shift while hovering stays level); with no stick, the aim.
+ * From the ground (`fromGround`: grounded as the tick began, so also on the tick Space jumps the bot off it), an aim
+ * below the horizon is levelled and lockLead's lead point is never below the bot.
  * Near the ceiling its upward part fades with thinAir. Velocity along it is raised to boostSpeed × boostMult
  * (never lowered: a faster bot keeps its speed), and the motion across it keeps boostKeepPerp, so the burst
  * snaps to the new heading. Opens the boost window (less drag and gravity, boost-ram bonus), then the settle
@@ -195,21 +201,23 @@ export function quickBoost(
   move: Vector3,
   moveAmt: number,
   jetPressed = false,
+  fromGround = bot.grounded,
 ): boolean {
   const m = w.tuning.movement;
   if (!canQuickBoost(bot)) return false;
   const boostSpeed = m.boostSpeed * profileOf(bot).boostMult;
-  if (!lockLead(w, bot, intent.lockTarget, move, moveAmt, boostSpeed, boostDir)) {
+  if (!lockLead(w, bot, intent.lockTarget, move, moveAmt, boostSpeed, fromGround, boostDir)) {
     if (moveAmt > 0.2) {
       boostDir.set(move.x, 0, move.z).normalize();
       if (jetPressed) boostDir.setY(m.boostClimb).normalize();
     } else {
       boostDir.copy(intent.aim);
       if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
+      // From the ground an aim below the horizon is levelled (on the tick Space jumps the bot off, too): standing,
+      // it would only drive the bot into the floor.
+      if (fromGround && boostDir.y < 0) boostDir.y = 0;
     }
   }
-  // Standing on the ground, an aim below the horizon would only drive the bot into the floor.
-  if (bot.grounded && boostDir.y < 0) boostDir.y = 0;
   if (boostDir.lengthSq() < 1e-6) facingDir(bot.yaw, boostDir);
   boostDir.normalize();
   const along = bot.vel.dot(boostDir);
@@ -239,9 +247,11 @@ export function quickBoost(
  * It aims at the lead point, where the rival will be after dist / `boostSpeed` (at most 0.5 s), raised by
  * boostLockGravComp of the fall over that time. The boost keeps boostKeepPerp of the bot's motion across its
  * heading, which carries the bot off the heading as it flies, so the heading is aimed off the other way by
- * boostKeepPerp × that motion × the time boostFlightTime gives for the flight along the heading to the lead
- * point (no cap). On the ground, where the boost cannot dive (quickBoost), neither the lead nor the heading
- * points down, so the drift is worked out across a heading the boost can fly.
+ * boostKeepPerp × that motion × the time boostFlightTime gives for the flight along the heading to the lead point
+ * (no cap), from the speed quickBoost gives the bot along the heading. From the ground (`fromGround`, as quickBoost)
+ * the lead never points down, so the boost does not dive at a rival below. Standing on the ground the heading never
+ * points down either, so the drift is worked out across a heading the boost can fly; on the tick Space jumps the
+ * bot off, the heading may tilt down, against the share of the jump's lift the boost keeps.
  */
 function lockLead(
   w: World,
@@ -250,6 +260,7 @@ function lockLead(
   move: Vector3,
   moveAmt: number,
   boostSpeed: number,
+  fromGround: boolean,
   out: Vector3,
 ): boolean {
   const m = w.tuning.movement;
@@ -267,21 +278,33 @@ function lockLead(
   const tl = Math.min(0.5, dist / Math.max(1e-3, boostSpeed));
   lead.copy(toLock).addScaledVector(tgt.vel, tl);
   lead.y += 0.5 * m.gravity * m.boostLockGravComp * tl * tl;
-  if (bot.grounded && lead.y < 0) lead.y = 0;
+  if (fromGround && lead.y < 0) lead.y = 0;
   if (lead.lengthSq() <= 1e-6) return false;
   // Over the flight the kept motion across the heading carries the bot boostKeepPerp × v⊥ × t off it (drag and
-  // gravity aside), t being the boost's flight time along the heading to the lead point: aim that far the other
-  // way. The motion across depends on the heading, so settle it in two passes.
+  // gravity aside), t being the boost's flight time along the heading to the lead point, from boostSpeed or the
+  // bot's own speed along the heading if faster (quickBoost never slows it): aim that far the other way. v⊥ and t
+  // both depend on the heading, so each pass turns the heading towards the one its drift calls for, until that turn
+  // is under 1e-4 rad (at most 128 passes). Taken whole, a turn can overshoot and the next swing back, so from each
+  // pass that turns against the last, passes take a quarter less of their turn: all of it, then three quarters, a
+  // half, a quarter, and never less than a tenth.
   const cruise = m.boostCruiseOverRun * profileOf(bot).maxGroundSpeed;
-  out.copy(lead);
-  for (let pass = 0; pass < 2; pass++) {
-    out.normalize();
-    const t = boostFlightTime(m, boostSpeed, cruise, Math.max(0, lead.dot(out)));
-    drift.copy(bot.vel).addScaledVector(out, -bot.vel.dot(out)).multiplyScalar(m.boostKeepPerp * t);
+  heading.copy(lead).normalize();
+  lastTurn.set(0, 0, 0);
+  let share = 1;
+  for (let pass = 0; pass < 128; pass++) {
+    const t = boostFlightTime(m, Math.max(boostSpeed, bot.vel.dot(heading)), cruise, Math.max(0, lead.dot(heading)));
+    drift.copy(bot.vel).addScaledVector(heading, -bot.vel.dot(heading)).multiplyScalar(m.boostKeepPerp * t);
     out.copy(lead).sub(drift);
     if (bot.grounded && out.y < 0) out.y = 0;
+    if (out.lengthSq() <= 1e-6) return false;
+    const turn = out.normalize().sub(heading);
+    if (turn.dot(lastTurn) < 0) share = Math.max(0.1, share - 0.25);
+    lastTurn.copy(turn);
+    heading.addScaledVector(turn, share).normalize();
+    if (turn.lengthSq() < 1e-8) break;
   }
-  return out.lengthSq() > 1e-6;
+  out.copy(heading);
+  return true;
 }
 
 /**

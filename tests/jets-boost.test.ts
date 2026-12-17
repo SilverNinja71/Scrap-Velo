@@ -191,14 +191,22 @@ describe('quick-boost aim and settle', () => {
     }
   });
 
+  /** Whether a `preset` bot moving at `own` rams a hovering rival `d` m off once, with the stick neutral and on W. */
+  const connects = (preset: string, d: number, own: [number, number, number]) =>
+    lockBoost(d, 0, false, 0, own, preset).length === 1 && lockBoost(d, 0, true, 0, own, preset).length === 1;
+  /** Reach standing (hovering): from 8 m, the furthest 0.5 m step out to which every step past 8 m connects. */
+  const standingReach = (preset: string) => {
+    let reach = 8;
+    while (connects(preset, reach + 0.5, [0, 0, 0])) reach += 0.5;
+    return reach;
+  };
+
   it('for every preset, strafing at 16 or 17.6 m/s or rising at 12 m/s, a locked boost reaches a hovering rival as far as standing; falling at 12 m/s, to within 0.5 m', () => {
-    // Reach: the furthest 0.5 m step out to which every step from 8 m connects, with the stick neutral and on W.
-    const connects = (preset: string, d: number, own: [number, number, number]) =>
-      lockBoost(d, 0, false, 0, own, preset).length === 1 && lockBoost(d, 0, true, 0, own, preset).length === 1;
+    // Falling at 12 m/s the Ripper reaches 24.7 m and the Glacier 22.4 m (in 0.1 m steps), against 25.0 and 22.7 m
+    // standing: hence the 0.5 m.
     for (const p of PRESETS) {
-      let reach = 8;
-      expect(connects(p.id, reach, [0, 0, 0]), `${p.id} standing, 8 m`).toBe(true);
-      while (connects(p.id, reach + 0.5, [0, 0, 0])) reach += 0.5;
+      expect(connects(p.id, 8, [0, 0, 0]), `${p.id} standing, 8 m`).toBe(true);
+      const reach = standingReach(p.id);
       for (const own of [[16, 0, 0], [-17.6, 0, 0], [0, 12, 0]] as [number, number, number][]) {
         for (let d = 8; d <= reach; d += 0.5) {
           expect(connects(p.id, d, own), `${p.id} moving ${own}, ${d} m (standing reach ${reach} m)`).toBe(true);
@@ -210,13 +218,46 @@ describe('quick-boost aim and settle', () => {
     }
   });
 
+  it('for every preset, rising off an air-jump burst from a full climb and backing away at the air cap, a locked boost rams a hovering rival at every whole metre from 8 m out to its standing reach', () => {
+    // Rising at (jetClimbSpeed + jetBurstUp) × jetMult and backing at 1.1 × the top run speed, where air thrust
+    // stops adding. Taken whole, each turn of the Strider's heading swings back against the last; two passes missed
+    // from 10–15 m out (from 12 m for the Strider).
+    const m = defaultTuning().movement;
+    for (const p of PRESETS) {
+      const profile = profileOf(presetWorld([p.id]).bots[0]);
+      const climb = (m.jetClimbSpeed + m.jetBurstUp) * profile.jetMult;
+      const own: [number, number, number] = [0, climb, 1.1 * profile.maxGroundSpeed];
+      const reach = standingReach(p.id);
+      for (let d = 8; d <= reach; d += 1) {
+        expect(connects(p.id, d, own), `${p.id} moving ${own}, ${d} m (standing reach ${reach} m)`).toBe(true);
+      }
+    }
+  });
+
+  it('the lead times the flight as the boost flies it: a Strider closing at 40 m/s or falling at 30 or 25 m/s, and an Anvil sliding sideways at 30 m/s, ram a hovering rival', () => {
+    // What each needs of the lead: closing at 40 m/s, the flight timed from that speed, which quickBoost keeps (it is
+    // above boostSpeed); falling at 30 m/s, timed along the heading, not over the lead's length; falling at 25 m/s,
+    // 22–24 m off, the settle past the window. The Anvil needs the last two (the settle at 20 m), and its passes
+    // swing between two headings unless they take less than all of each turn.
+    const CASES: [string, [number, number, number], number[]][] = [
+      ['strider', [0, 0, -40], [14, 16, 18, 20]],
+      ['strider', [0, -30, -6], [14, 16, 18]],
+      ['strider', [0, -25, 0], [22, 23, 24]],
+      ['anvil', [30, 0, 0], [16, 18, 20]],
+    ];
+    for (const [preset, own, ds] of CASES) {
+      for (const d of ds) expect(connects(preset, d, own), `${preset} moving ${own}, ${d} m`).toBe(true);
+    }
+  });
+
   /**
    * Bot 0 (`preset`), placed at its top run speed on a 12 m pad (its edge at x = 10), runs with the stick held
    * along `dir` and presses Shift soft-locked on bot 1 (the same preset), which stands on the floor below, `d` m
-   * further along +X than where bot 0 boosts. Returns whether it boosted from the ground, the boost's direction
-   * and the bot's velocity after it, and how far (in degrees) each points off the bearing to bot 1, seen from above.
+   * further along +X than where bot 0 boosts; with `space`, it presses Space on the same tick. Returns whether it
+   * boosted from the ground, the boost's direction and the bot's velocity after it, how far (in degrees) each points
+   * off the bearing to bot 1, seen from above, and its boost speed.
    */
-  const padBoost = (preset: string, d: number, dir: [number, number]) => {
+  const padBoost = (preset: string, d: number, dir: [number, number], space = false) => {
     const arena: ArenaDef = {
       id: 'pad',
       name: 'pad',
@@ -251,6 +292,7 @@ describe('quick-boost aim and settle', () => {
       i[0].lockTarget = 1;
       i[0].move.set(dx, 0, dz);
       i[0].boost = t === ticks;
+      i[0].jet = space && t === ticks;
       if (t === ticks) {
         fromGround = a.grounded;
         bx = b.pos.x - a.pos.x;
@@ -259,9 +301,10 @@ describe('quick-boost aim and settle', () => {
     });
     const off = (x: number, z: number) =>
       (Math.acos(Math.min(1, (x * bx + z * bz) / (Math.hypot(x, z) * Math.hypot(bx, bz)))) * 180) / Math.PI;
-    expect(kinds(events), `${preset}, ${d} m`).toEqual(['boost']);
+    expect(kinds(events), `${preset}, ${d} m`).toEqual(space ? ['jump', 'boost'] : ['boost']);
     const dirOff = off(a.boostDir.x, a.boostDir.z);
-    return { fromGround, dir: a.boostDir, vel: a.vel, dirOff, velOff: off(a.vel.x, a.vel.z) };
+    const boostSpeed = w.tuning.movement.boostSpeed * profileOf(a).boostMult;
+    return { fromGround, dir: a.boostDir, vel: a.vel, dirOff, velOff: off(a.vel.x, a.vel.z), boostSpeed };
   };
 
   it('a locked boost from a pad at a rival on the floor below fires level along the bearing, or from a diagonal run with its velocity on it', () => {
@@ -275,11 +318,35 @@ describe('quick-boost aim and settle', () => {
         expect(straight.dir.y, `${p.id}, straight run, ${d} m`).toBe(0);
         expect(straight.dirOff, `${p.id}, straight run, ${d} m`).toBeLessThan(0.1);
         // Stick 31° off the bearing: the boost keeps 60 % of the run across its heading, and the lead allows for it.
+        // Converged, the lead puts the velocity within 0.001° of the bearing here; two passes left it 0.39–0.52° off.
         const diagonal = padBoost(p.id, d, [1, 0.6]);
         expect(diagonal.fromGround, `${p.id}, ${d} m`).toBe(true);
         expect(diagonal.dir.y, `${p.id}, diagonal run, ${d} m`).toBe(0);
-        expect(diagonal.velOff, `${p.id}, diagonal run, ${d} m`).toBeLessThan(1);
+        expect(diagonal.velOff, `${p.id}, diagonal run, ${d} m`).toBeLessThan(0.05);
       }
+    }
+  });
+
+  it('with Space pressed on the Shift tick the boost still counts as from the ground: locked from the pad, it leaves level along the bearing at boost speed or more; unlocked, an aim below the horizon is levelled', () => {
+    // The jump has set the bot off the ground before the boost, which keeps 60 % of the motion across its heading,
+    // the jump's lift included: the lead stays level and the heading tilts down against that lift. Taken as airborne,
+    // the boost dived into the pad.
+    for (const p of PRESETS) {
+      for (const d of [2, 3, 4, 8]) {
+        const jumped = padBoost(p.id, d, [1, 0], true);
+        expect(jumped.fromGround, `${p.id}, ${d} m`).toBe(true);
+        expect(Math.abs(jumped.vel.y), `${p.id}, ${d} m`).toBeLessThan(0.05);
+        expect(jumped.velOff, `${p.id}, ${d} m`).toBeLessThan(0.05);
+        expect(Math.hypot(jumped.vel.x, jumped.vel.z), `${p.id}, ${d} m`).toBeGreaterThanOrEqual(jumped.boostSpeed);
+      }
+      const w = presetWorld([p.id]);
+      const events = run(w, 1, (_t, i) => {
+        i[0].aim.set(Math.SQRT1_2, -Math.SQRT1_2, 0);
+        i[0].jet = true;
+        i[0].boost = true;
+      });
+      expect(kinds(events), p.id).toEqual(['jump', 'boost']);
+      expect(w.bots[0].boostDir.y, p.id).toBe(0);
     }
   });
 
@@ -307,6 +374,50 @@ describe('quick-boost aim and settle', () => {
     for (const d of [8, 12, 16, 20]) {
       expect(groundLock(d, 'strafe'), `strafe, ${d} m`).toHaveLength(1);
       expect(groundLock(d, 'jump'), `jump, ${d} m`).toHaveLength(1);
+    }
+  });
+
+  it('with Space pressed on the Shift tick, a standing bot\'s locked boost rams a rival standing 8–16 m off, for every preset', () => {
+    // The heading tilts down against the share of the jump's lift the boost keeps (held level, it missed from 10 m,
+    // 12 m for the Ripper).
+    for (const p of PRESETS) {
+      for (const d of [8, 12, 16]) {
+        for (const stick of [false, true]) {
+          const w = presetWorld([p.id, p.id]);
+          placeBot(w, 1, [0, w.bots[1].pos.y, -d]);
+          run(w, 2);
+          const events = run(w, 2 * TICK_RATE, (t, i) => {
+            i[0].lockTarget = 1;
+            i[0].aim.set(0, 0, -1);
+            if (stick) i[0].move.set(0, 0, -1);
+            i[0].jet = i[0].boost = t === 0;
+          });
+          const what = `${p.id}, ${stick ? 'W' : 'no stick'}, ${d} m`;
+          expect(kinds(events).slice(0, 2), what).toEqual(['jump', 'boost']);
+          const rams = ofType(events, 'hit').filter((h) => h.source === 'ram' && h.attacker === 0 && h.target === 1);
+          expect(rams, what).toHaveLength(1);
+        }
+      }
+    }
+  });
+
+  it('a grounded bot\'s locked boost never heads below the horizon, even rising as a ledge scramble leaves it', () => {
+    // Set directly: scrambling up a 0.5 m ledge leaves a Strider grounded and rising at up to 7.2 m/s as a tick
+    // starts. Standing, the heading never points down (lockLead).
+    for (const p of PRESETS) {
+      for (const d of [8, 12, 20]) {
+        const w = presetWorld([p.id, p.id]);
+        const [a, b] = w.bots;
+        placeBot(w, 0, [0, a.pos.y, 0], [0, 7, 0]);
+        a.grounded = true;
+        placeBot(w, 1, [0, b.pos.y, -d]);
+        run(w, 1, (_t, i) => {
+          i[0].lockTarget = 1;
+          i[0].aim.set(0, 0, -1);
+          i[0].boost = true;
+        });
+        expect(a.boostDir.y, `${p.id}, ${d} m`).toBeGreaterThanOrEqual(0);
+      }
     }
   });
 

@@ -82,6 +82,29 @@ const ZERO = new Vector3();
 /** The sixteen flat directions a 'spar' dummy weighs as lanes. */
 const LANES = Array.from({ length: 16 }, (_, k) => new Vector3(Math.sin((k * Math.PI) / 8), 0, Math.cos((k * Math.PI) / 8)));
 
+/** Flat (x-z) distance from `p` to the segment from `a` to `b`. */
+function flatToSegment(p: Vector3, a: Vector3, b: Vector3): number {
+  const ex = b.x - a.x;
+  const ez = b.z - a.z;
+  const l2 = ex * ex + ez * ez;
+  const s = l2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * ex + (p.z - a.z) * ez) / l2)) : 0;
+  return Math.hypot(p.x - a.x - ex * s, p.z - a.z - ez * s);
+}
+
+/** Which side of the flat line from `o` through `p` the point `q` is on (the sign; 0 on it). */
+function turn(o: Vector3, p: Vector3, q: Vector3): number {
+  return (p.x - o.x) * (q.z - o.z) - (p.z - o.z) * (q.x - o.x);
+}
+
+/**
+ * Flat (x-z) distance between the segments a–b and c–d: 0 where they cross, else the least distance from an end of
+ * one to the other.
+ */
+function flatGap(a: Vector3, b: Vector3, c: Vector3, d: Vector3): number {
+  if (turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0) return 0;
+  return Math.min(flatToSegment(a, c, d), flatToSegment(b, c, d), flatToSegment(c, a, b), flatToSegment(d, a, b));
+}
+
 export class Sandbox {
   world: World;
   arenaId: ArenaId;
@@ -93,6 +116,13 @@ export class Sandbox {
   private builds: Build[] = [];
   /** Per-dummy orbit direction for 'strafe' (+1 or -1), flipped where the deck runs out. */
   private orbit: number[] = [];
+  /** Per-dummy: whether it has been airborne over nothing since it last stood on the ground (recover). */
+  private recovering: boolean[] = [];
+  /**
+   * Per-dummy, until it lands: the side of the player recover makes for, as seen from the dummy (1 left, -1 right;
+   * doubled once it has switched sides; 0 before it has chosen).
+   */
+  private landSide: number[] = [];
   /** Per-dummy tick of its last 'spar' boost-ram, which it drives through for a second. */
   private rammedAt: number[] = [];
   /** Per-dummy flat direction it means to ram the player along this turn (pickLane), and whether it found one. */
@@ -113,6 +143,11 @@ export class Sandbox {
   private probe = new Vector3();
   private carryDir = new Vector3();
   private side = new Vector3();
+  /** recover's landing point beside the player. */
+  private aim = new Vector3();
+  /** safeRam's and carryClear's scratch: the far end of a way, and where a bystander comes to rest (restOf). */
+  private end = new Vector3();
+  private rest = new Vector3();
   private hit: CastHit = { t: 0, collider: -1 };
   /** pickLane's scratch: each lane's score. */
   private laneScore = new Float64Array(LANES.length);
@@ -153,6 +188,8 @@ export class Sandbox {
     this.builds[b.id] = build;
     this.orbit[b.id] = b.id % 2 === 0 ? 1 : -1;
     this.rammedAt[b.id] = -Infinity;
+    this.recovering[b.id] = false;
+    this.landSide[b.id] = 0;
     this.lane[b.id] = new Vector3(0, 0, -1);
     this.laneOk[b.id] = false;
     this.laneTurn[b.id] = -1;
@@ -198,6 +235,8 @@ export class Sandbox {
     this.stillSince = -1;
     this.rammer = -1;
     this.rammedAt.fill(-Infinity);
+    this.recovering.fill(false);
+    this.landSide.fill(0);
     this.laneTurn.fill(-1);
   }
 
@@ -250,8 +289,8 @@ export class Sandbox {
       case 'idle':
         return;
       case 'hover': {
-        // Hop and hold the thrusters up to ~5 m over home, landing to cool off when hot: an aerial target
-        // that stays put.
+        // Jet while under 5 m over home for 3.5 s of every 6 s (it coasts on up to 8–10 m), landing in between
+        // and when hot to cool off: an aerial target that stays put.
         this.steerHome(me, it, home, 1);
         it.jet = me.overheat <= 0 && me.heat < 80 && me.pos.y < home.y + 5 && t % (TICK_RATE * 6) < TICK_RATE * 3.5;
         break;
@@ -279,10 +318,12 @@ export class Sandbox {
         // behind the player on it (lineUp: round the player, never through them); from the 1 s mark it
         // boost-rams once (no stick, so the boost goes along the aim, straight at the player), then for a second
         // drives after the player while the ram carries it. Sparring etiquette: it only rams a player standing
-        // still on the deck (SPAR_STILL_TIME), with deck under its own way in, and deck, and nobody else, along the
-        // player's whole carry (safeRam), so a turn may pass without a ram. While a ram plays out the other dummies
-        // hold still (recover aside), so nobody walks into the carry safeRam cleared, and no walk steers into the
-        // player (keepClear) or heads home straight through them (walkTo).
+        // still on the deck (SPAR_STILL_TIME), with deck under its own way in and along the player's whole carry,
+        // nobody else in the way of either and nobody else in the air or thrown (safeRam), so a turn may pass
+        // without a ram. While a ram plays out the other dummies hold still (recover aside), so nobody walks into the
+        // carry safeRam cleared. No walk steers into the player (keepClear) or heads home straight through them
+        // (walkTo), and a dummy flying home from off the deck steers for a point beside the player when the player is
+        // near its way and that point, on the side it keeps, is over the deck (recover).
         if (this.rammer >= 0 && this.rammer !== id) break;
         const turnLen = TICK_RATE * 3;
         const active = w.tick < this.provokedUntil && Math.floor(w.tick / turnLen) % Math.max(1, w.bots.length - 1) === id - 1;
@@ -394,29 +435,36 @@ export class Sandbox {
    * stick is dropped), and it stops where the deck runs out.
    */
   private keepClear(me: Bot, player: Bot, it: BotIntent): void {
+    this.awayFrom(me, player, it);
+    if (!this.groundAhead(me, it.move, 3)) it.move.set(0, 0, 0);
+  }
+
+  /** Drops the part of the stick toward `player` while it is closer than SPAR_CLEAR (flat). */
+  private awayFrom(me: Bot, player: Bot, it: BotIntent): void {
     const rd = Math.hypot(me.pos.x - player.pos.x, me.pos.z - player.pos.z) || 1e-6;
     const rx = (me.pos.x - player.pos.x) / rd;
     const rz = (me.pos.z - player.pos.z) / rd;
     const into = -(it.move.x * rx + it.move.z * rz);
     if (rd < SPAR_CLEAR && into > 0) it.move.addScaledVector(this.side.set(rx, 0, rz), into);
-    if (!this.groundAhead(me, it.move, 3)) it.move.set(0, 0, 0);
   }
 
   /**
    * Sparring etiquette: whether `me` boost-ramming `target` along `toward` now would leave it on the deck, with
-   * SPAR_CARRY_MARGIN on its modelled carry, and meet nobody else on the way: no bot between `me` and `target` (a
-   * boost through another bot rams that one instead, and throws it about), and none along the carry (carryClear:
-   * the flying player would hit it and be thrown further than modelled). `me`'s own way in must be over the deck
-   * too (deckAlong, on its centre line): a boost across the void flies it off the deck, and it can come down on the
+   * SPAR_CARRY_MARGIN on its modelled carry, and meet nobody else on the way. Nobody else may be in the air, thrown
+   * or in hit-stun (it could come down, or slide, into the way while the ram plays out); the others, on the ground,
+   * let go of the stick while it does (driveDummy, from the next tick at the latest), so each is judged by its slide
+   * to rest (restOf). None may come within 1 m (plus both radii, flat) of the way from `me` to `target` (a boost
+   * through another bot rams that one instead, and throws it about), nor near the carry (carryClear: the flying
+   * player would hit it and be thrown further than modelled). `me`'s own way in must be over the deck too
+   * (deckAlong, on its centre line): a boost across the void flies it off the deck, and it can come down on the
    * player.
    */
   private safeRam(me: Bot, target: Bot, toward: Vector3): boolean {
-    const len2 = toward.lengthSq();
+    this.end.set(me.pos.x + toward.x, me.pos.y, me.pos.z + toward.z);
     for (const b of this.world.bots) {
       if (b === me || b === target || b.out) continue;
-      const s = Math.max(0, Math.min(1, this.side.subVectors(b.pos, me.pos).dot(toward) / Math.max(1e-6, len2)));
-      const gap = this.side.addScaledVector(toward, -s).length();
-      if (gap < profileOf(me).radius + profileOf(b).radius + 1) return false;
+      if (!b.grounded || b.launched || b.hitstun > 0) return false;
+      if (flatGap(me.pos, this.end, b.pos, this.restOf(b)) < profileOf(me).radius + profileOf(b).radius + 1) return false;
     }
     const reach = this.ramCarry(me, target, toward, this.carryDir) * SPAR_CARRY_MARGIN + SPAR_CARRY_EXTRA;
     return (
@@ -549,21 +597,32 @@ export class Sandbox {
   }
 
   /**
-   * Whether no bot but `me` and `target` stands within SPAR_CARRY_CLEAR (plus its and `target`'s radii, flat) of
-   * `target`'s carry: the strip from it out to `reach` metres along flat direction `dir`.
+   * Whether no bot but `me` and `target` comes within SPAR_CARRY_CLEAR (plus its and `target`'s radii, flat) of
+   * `target`'s carry, the strip from it out to `reach` metres along flat direction `dir`, on its slide to rest
+   * (restOf).
    */
   private carryClear(me: Bot, target: Bot, dir: Vector3, reach: number): boolean {
     const len = Math.hypot(dir.x, dir.z) || 1;
-    const ux = dir.x / len;
-    const uz = dir.z / len;
+    this.end.set(target.pos.x + (dir.x / len) * reach, target.pos.y, target.pos.z + (dir.z / len) * reach);
     for (const b of this.world.bots) {
       if (b === me || b === target || b.out) continue;
-      const dx = b.pos.x - target.pos.x;
-      const dz = b.pos.z - target.pos.z;
-      const s = Math.max(0, Math.min(reach, dx * ux + dz * uz));
-      if (Math.hypot(dx - ux * s, dz - uz * s) < profileOf(target).radius + profileOf(b).radius + SPAR_CARRY_CLEAR) return false;
+      if (flatGap(target.pos, this.end, b.pos, this.restOf(b)) < profileOf(target).radius + profileOf(b).radius + SPAR_CARRY_CLEAR) return false;
     }
     return true;
+  }
+
+  /**
+   * Where `b` slides to (flat; a scratch vector) if it lets go of the stick now, on the ground out of hit-stun:
+   * friction (groundFriction) stops a bot at run speed or under within speed / groundFriction metres, and one over
+   * run speed skids (groundSkid) down to it first.
+   */
+  private restOf(b: Bot): Vector3 {
+    const m = this.world.tuning.movement;
+    const run = profileOf(b).maxGroundSpeed;
+    const v = Math.hypot(b.vel.x, b.vel.z);
+    const d = v > run ? (v - run) / m.groundSkid + run / m.groundFriction : v / m.groundFriction;
+    const k = v > 1e-9 ? d / v : 0;
+    return this.rest.set(b.pos.x + b.vel.x * k, b.pos.y, b.pos.z + b.vel.z * k);
   }
 
   /** Whether there is floor within 4 m below the point `dist` metres from `me` along flat direction `dir`. */
@@ -587,9 +646,9 @@ export class Sandbox {
   /**
    * Whether there is floor under `bot` all the way out to `dist` metres along flat direction `dir`, every
    * SPAR_PROBE_STEP metres: under the centre line and, if `side` > 0, under lines `side` metres to each side of it.
-   * A corner of the Toybox's void (150°) that reaches the centre line cuts at least 7 m of the nearer side line at a
-   * bot's radius (0.95 m or more), so with `side` that radius no corner slips between the probes; on the centre line
-   * alone, the tip of one can.
+   * A corner of the Toybox's void (150°) that reaches the centre line cuts at least 2·cot 15° (7.46) times `side`
+   * of the nearer side line: with `side` a bot's radius (0.864 m or more for any legal loadout), at least 6.45 m, so
+   * no corner slips between the probes. On the centre line alone, the tip of one can.
    */
   private deckAlong(bot: Bot, dir: Vector3, dist: number, side = 0): boolean {
     const len = Math.hypot(dir.x, dir.z);
@@ -597,24 +656,72 @@ export class Sandbox {
     const ux = dir.x / len;
     const uz = dir.z / len;
     const p = bot.pos;
-    // The far end and every fourth centre probe first: most lanes that fail, fail there, for a few probes.
+    // The probes are k steps out for every k with k steps short of `dist`, and `dist` itself (k = last).
+    const last = Math.ceil(dist / SPAR_PROBE_STEP);
+    // The far end and every fourth centre probe first: most lanes that fail, fail there, for a few probes. Then the
+    // rest, probing no point twice.
     if (!this.floorAlong(p, ux, uz, dist, 0)) return false;
-    for (let d = 4 * SPAR_PROBE_STEP; d < dist; d += 4 * SPAR_PROBE_STEP) if (!this.floorAlong(p, ux, uz, d, 0)) return false;
-    for (let d = SPAR_PROBE_STEP; d < dist + SPAR_PROBE_STEP; d += SPAR_PROBE_STEP) {
-      const s = Math.min(d, dist);
-      if (!this.floorAlong(p, ux, uz, s, 0)) return false;
-      if (side > 0 && (!this.floorAlong(p, ux, uz, s, side) || !this.floorAlong(p, ux, uz, s, -side))) return false;
+    for (let k = 4; k < last; k += 4) if (!this.floorAlong(p, ux, uz, k * SPAR_PROBE_STEP, 0)) return false;
+    for (let k = 1; k <= last; k++) {
+      const d = k < last ? k * SPAR_PROBE_STEP : dist;
+      if (k % 4 !== 0 && k < last && !this.floorAlong(p, ux, uz, d, 0)) return false;
+      if (side > 0 && (!this.floorAlong(p, ux, uz, d, side) || !this.floorAlong(p, ux, uz, d, -side))) return false;
     }
     return true;
   }
 
-  /** Airborne over nothing (knocked off the deck): hold the thrusters and fly home while they are online. */
+  /**
+   * Airborne over nothing (knocked off the deck), and from then until it lands: fly home on the thrusters while they
+   * are online, jetting up only while over nothing. While the player is within SPAR_CLEAR (plus both radii, flat)
+   * of the way home, it flies instead for the point that far to one side of the player, square to the line from
+   * `me`: first on the side of that line home is on, kept until it lands (landSide). It switches once to the other
+   * side, when the point on its side is over nothing and the other is over the deck; while the point on its side is
+   * over nothing, it flies home. It never steers toward a player closer than SPAR_CLEAR.
+   */
   private recover(me: Bot, it: BotIntent, home: Vector3): void {
+    if (me.grounded) {
+      this.recovering[me.id] = false;
+      this.landSide[me.id] = 0;
+    }
     if (me.grounded || me.overheat > 0) return;
     this.probe.copy(me.pos);
-    if (castRay(this.world.arena, this.probe, DOWN, 60, this.world.broken, this.hit) && me.pos.y > home.y - 3) return;
+    const deck = castRay(this.world.arena, this.probe, DOWN, 60, this.world.broken, this.hit) && me.pos.y > home.y - 3;
+    if (!deck) this.recovering[me.id] = true;
+    else if (!this.recovering[me.id]) return;
     it.boost = false;
-    it.jet = me.pos.y < home.y + 3;
-    this.steerHome(me, it, home, 1);
+    it.jet = !deck && me.pos.y < home.y + 3;
+    const p = this.world.bots[this.playerId];
+    if (!p || p === me || p.out) {
+      this.steerHome(me, it, home, 1);
+      return;
+    }
+    const gx = home.x - me.pos.x;
+    const gz = home.z - me.pos.z;
+    const gl = Math.hypot(gx, gz) || 1e-6;
+    const px = p.pos.x - me.pos.x;
+    const pz = p.pos.z - me.pos.z;
+    const s = Math.max(0, Math.min(gl, (px * gx + pz * gz) / gl));
+    const clear = SPAR_CLEAR + profileOf(me).radius + profileOf(p).radius;
+    let to = home;
+    if (Math.hypot(px - (gx / gl) * s, pz - (gz / gl) * s) < clear) {
+      // The landing point: `clear` from the player to its left, (lx, lz), or right as seen from `me` (k > 0: left),
+      // recomputed each tick. The side is kept from tick to tick (landSide): chosen afresh, it would flip each time
+      // the dummy crossed the line from home to a player past home.
+      const pl = Math.hypot(px, pz) || 1e-6;
+      const lx = (pz / pl) * clear;
+      const lz = (-px / pl) * clear;
+      let side = this.landSide[me.id] || (px * gz - pz * gx < 0 ? 1 : -1);
+      let k = Math.sign(side);
+      let over = this.floorAt(p.pos.x + lx * k, p.pos.y, p.pos.z + lz * k);
+      if (!over && Math.abs(side) === 1 && this.floorAt(p.pos.x - lx * k, p.pos.y, p.pos.z - lz * k)) {
+        k = -k;
+        side = 2 * k;
+        over = true;
+      }
+      this.landSide[me.id] = side;
+      if (over) to = this.aim.set(p.pos.x + lx * k, p.pos.y, p.pos.z + lz * k);
+    }
+    this.steerTo(me, it, to, 1);
+    this.awayFrom(me, p, it);
   }
 }
