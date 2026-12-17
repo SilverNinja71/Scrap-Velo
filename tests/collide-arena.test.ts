@@ -16,6 +16,15 @@ function oneBot(arena: ArenaDef, preset = 'strider'): World {
   return w;
 }
 
+/** An arena of just `colliders`, with one spawn. */
+function arenaOf(colliders: ColliderDef[]): ArenaDef {
+  return {
+    id: 'staged', name: 'staged', anchors: [], hazards: [], rails: [], center: [0, 0, 0], killY: -40, ceilingY: 200, blastRadius: 300,
+    spawns: [{ pos: [0, 2, 0], yaw: 0 }],
+    colliders,
+  };
+}
+
 describe('arena contacts (World.collideArena)', () => {
   it('runs across a 6 cm plate seam without a hop: it rises the step, not a bounce, at any speed', () => {
     // Toybox plates 1 (top -0.06) and 0 (top 0) meet near 25° at r = 34 m; run tangentially from plate 1 onto 0.
@@ -146,6 +155,53 @@ describe('arena contacts (World.collideArena)', () => {
         }
       }
     }
+  });
+
+  it('a step is measured from the highest top face the bot rests on: a Strider sunk through a 2 cm plate into the floor steps onto a ledge 25 cm above the plate at full speed, whichever collider is listed first', () => {
+    // The floor's top is at y = 0, the plate's at 0.02 and the ledge's at 0.27, its face at z = -8. Placed 3 cm deep in
+    // the plate, 0.8 m from the face and running at it at 16 m/s, the bot meets the edge in its first tick, in a pass
+    // with both top faces in it: the edge is 25 cm above the plate's top, 27 cm above the floor's and 28 cm above the
+    // bot's lowest point.
+    const h = 0.02 + 0.25;
+    const floor: ColliderDef = { shape: 'box', center: [0, -1, 0], half: [40, 1, 40] };
+    const plate: ColliderDef = { shape: 'box', center: [0, 0.01, 16], half: [40, 0.01, 24] };
+    const ledge: ColliderDef = { shape: 'box', center: [0, (h - 0.4) / 2, -12], half: [40, (h + 0.4) / 2, 4] };
+    for (const colliders of [[floor, plate, ledge], [ledge, plate, floor]]) {
+      const at = colliders[0] === floor ? 'floor listed first' : 'ledge listed first';
+      const w = oneBot(arenaOf(colliders));
+      const b = w.bots[0];
+      const r = profileOf(b).radius;
+      placeBot(w, 0, [0, r - 0.01, -7.2], [0, 0, -16]);
+      let onTop = -1;
+      let top = b.pos.y;
+      let least = Infinity;
+      for (let k = 0; k < TICK_RATE / 4; k++) {
+        run(w, 1, (_t, i) => i[0].move.set(0, 0, -1));
+        top = Math.max(top, b.pos.y);
+        if (onTop < 0) least = Math.min(least, Math.hypot(b.vel.x, b.vel.z));
+        if (onTop < 0 && b.pos.z < -8 && b.pos.y > h + r - 0.02) onTop = k;
+      }
+      expect(onTop, at).toBeGreaterThanOrEqual(0);
+      expect(top, at).toBeLessThan(h + r + 0.01); // not thrown
+      expect(least, at).toBeGreaterThan(0.98 * 16); // 99 %
+    }
+  });
+
+  it('a barrier broken earlier in the same pass is not stood on: a Strider falling through a breakable plate does not step onto an edge 24 cm above it', () => {
+    // The plate's top is at y = 0 and the ledge's at 0.24, its face at z = -8. The plate is listed first, so it breaks
+    // before the edge is checked. Placed 1 cm above the plate, 0.8 m from the face, falling at 6 m/s and running at the
+    // face at 16 m/s, the bot breaks the plate and meets the edge in its first tick, its lowest point then 4 cm under
+    // the plate's top: the edge is 28 cm above that, too high to step, so it pushes the bot out along its normal.
+    const plate: ColliderDef = { shape: 'box', center: [0, -0.01, 16], half: [40, 0.01, 24], breakable: { thresholdMph: 5 } };
+    const ledge: ColliderDef = { shape: 'box', center: [0, -0.88, -12], half: [40, 1.12, 4] }; // top y = 0.24
+    const w = oneBot(arenaOf([plate, ledge]));
+    w.tuning.arena.barrierRequiresLaunch = false;
+    const b = w.bots[0];
+    placeBot(w, 0, [0, profileOf(b).radius + 0.01, -7.2], [0, -6, -16]);
+    run(w, 1);
+    expect(w.broken[0]).toBe(true);
+    expect(Math.hypot(b.vel.x, b.vel.z)).toBeLessThan(0.6 * 16); // 32 %; breaking the plate alone keeps 85 %
+    expect(b.vel.y).toBeGreaterThan(0); // 4.5 m/s
   });
 
   it('a 30 cm ledge throws a bot running straight at it up, and every preset keeps over 40 % of its speed', () => {

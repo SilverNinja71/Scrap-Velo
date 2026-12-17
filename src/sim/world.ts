@@ -470,9 +470,10 @@ export class World {
 
   /**
    * Height a step is measured from (collideArena): the bot's lowest point, or, if higher, the highest contact of this
-   * pass that it rests on (normal.y at least 0.999: a top face, or an edge or corner right under its centre). So how
-   * far the bot has sunk into the floor this tick (on the ground, up to g·DT²: 2.8 mm at the panel's top gravity of
-   * 40 m/s²) does not make a step higher, whichever collider is listed first.
+   * pass that it rests on (normal.y at least 0.999: a top face, or an edge or corner right under its centre), not
+   * counting a barrier it broke earlier in the pass. So how far the bot has sunk into the floor this tick (on the
+   * ground, up to g·DT²: 2.8 mm at the panel's top gravity of 40 m/s²) does not make a step higher, whichever collider
+   * is listed first.
    */
   private stepBase(bot: Bot, r: number): number {
     let y = bot.pos.y - r;
