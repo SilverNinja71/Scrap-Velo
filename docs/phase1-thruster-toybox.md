@@ -55,6 +55,6 @@ The sparring dummies (`src/game/sandbox.ts`, behaviour in the tuning panel) are 
 - Collision radii stay at 0.96–1.24 m on the presets (0.86–1.34 m across custom builds) rather than the spec's 1.8 m, because every arena is laid out for the current size. The assembled bots stand 1.9–2.7 m tall, around the spec's 2.4 m.
 - Section 3's whole-bot GLB models are no longer drawn (`src/render/botModels.ts` is unused); bots are assembled from their parts instead.
 - Ram knockback is strong: a Valkyrie or Ripper boost-ram carries a fresh Strider 39–46 m, more than the deck ring's 32 m width. Tune it with the panel's Momentum damage folder.
-- A sparring dummy can still brush you without a ram: in 550 random sessions, 41 had such a touch, none moving you more than 0.3 m.
+- A sparring dummy can still come within 5 cm of you without ramming: it did in 41 of 550 random sessions (one ram from you, then 12 s standing still), none moving you more than 0.3 m.
 - Ram damage does not yet scale with the rammer's mass, so a heavy build is not the strongest rammer.
 - All of a bot's plumes share one length rather than following the thrust direction, there are no speed streaks yet, and a grounded bot banks about its centre rather than at the waist.
