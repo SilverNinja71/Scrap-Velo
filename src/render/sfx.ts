@@ -230,7 +230,10 @@ export class Sfx {
         if (e.wrapped && isPlayerInvolved(e.bot)) this.tone(this.moveBus, 2600 * j, 1700 * j, 0.04, 0.09, 'triangle');
         break;
       case 'jet':
-        if (isPlayerInvolved(e.bot)) this.hiss(this.moveBus, e.kind === 'dash' ? 0.3 : 0.18, 0.26, (e.kind === 'dash' ? 620 : 1120) * j, 0.6);
+        if (isPlayerInvolved(e.bot)) {
+          const burst = e.kind === 'boost' || e.kind === 'dash';
+          this.hiss(this.moveBus, burst ? 0.3 : 0.18, 0.26, (burst ? 620 : 1120) * j, 0.6);
+        }
         break;
       case 'dodge':
         if (isPlayerInvolved(e.bot)) this.hiss(this.moveBus, 0.22, 0.32, 1850 * j, 1.2);

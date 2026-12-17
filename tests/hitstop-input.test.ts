@@ -47,6 +47,8 @@ function frozenBot(
     const it = intents[0];
     it.jet = it.dash = it.grapple = it.mace = it.defense = it.dodge = false;
     input(t, it);
+    // Jet presses are the probe for press edges here, so every press must burst: give the air-jump back.
+    bot.airJumped = false;
     const frozen = bot.hitstop > 0;
     w.step(intents);
     after?.(w);
@@ -70,6 +72,23 @@ describe('presses made during hit-stop are buffered', () => {
     expect(dash.jet).toEqual([dash.resume]);
     const mace = frozenBot(0.1, 30, (t, i) => (i.mace = t === 3));
     expect(mace.swing).toEqual([mace.resume]);
+  });
+
+  it('a Shift tap made during a ram freeze fires as the boost cooldown ends instead of being lost', () => {
+    // As after a boost-ram: 0.1 s of boost cooldown left when the freeze begins (it waits out the freeze).
+    const tap = (buffer?: number) =>
+      frozenBot(0.1, 60, (t, i) => (i.boost = t === 3), 0, (w) => {
+        w.bots[0].boostCooldown = 0.1;
+        if (buffer !== undefined) w.tuning.movement.boostBuffer = buffer;
+      });
+    const r = tap();
+    expect(r.resume).toBeGreaterThan(6);
+    const left = Math.round(0.1 * TICK_RATE);
+    expect(r.jet).toHaveLength(1);
+    expect(r.jet[0]).toBeGreaterThanOrEqual(r.resume + left - 2);
+    expect(r.jet[0]).toBeLessThanOrEqual(r.resume + left + 1);
+    // Without the buffer the replayed press meets the cooldown and is dropped.
+    expect(tap(0).jet).toHaveLength(0);
   });
 
   it('a press still held when the freeze ends fires once', () => {

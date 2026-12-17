@@ -119,3 +119,32 @@ describe('camera wall probe (camera-low-wall-occlusion)', () => {
     expect(rig.camera.position.distanceTo(w.bots[0].pos)).toBeCloseTo(free, 1);
   });
 });
+
+describe('dynamic FOV (fov-kick-past-spec)', () => {
+  it('runs 75° at rest to 105° at 100 mph, and boost or hit kicks never take it past 105°', () => {
+    const { w, rig } = setup(1);
+    const bot = w.bots[0];
+    const settle = (mph: number) => {
+      bot.vel.set(0, 0, -mph / 2.23694);
+      for (let i = 0; i < 120; i++) rig.update(1 / 60, w, 0, bot.pos);
+    };
+    settle(0);
+    expect(rig.camera.fov).toBeCloseTo(75, 1);
+    rig.kick(5); // a quick-boost from rest: the full punch
+    rig.update(1 / 60, w, 0, bot.pos);
+    expect(rig.camera.fov).toBeGreaterThan(79);
+    let peak = 0;
+    for (const mph of [60, 80, 95, 100, 130]) {
+      settle(mph);
+      for (const kick of [5, 6]) {
+        rig.kick(kick);
+        for (let i = 0; i < 30; i++) {
+          rig.update(1 / 60, w, 0, bot.pos);
+          peak = Math.max(peak, rig.camera.fov);
+          expect(rig.camera.fov, `${mph} mph, ${kick}° kick`).toBeLessThanOrEqual(105 + 1e-9);
+        }
+      }
+    }
+    expect(peak).toBeCloseTo(105, 1);
+  });
+});

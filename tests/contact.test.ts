@@ -8,7 +8,7 @@ import { mph, NO_BOT, TICK_RATE, toMph } from '../src/sim/constants';
 import type { SimEventOf } from '../src/sim/events';
 import type { Tuning } from '../src/sim/tuning';
 import type { World } from '../src/sim/world';
-import { aimAt, makeWorld, ofType, placeBot, run } from './helpers';
+import { aimAt, makeWorld, noRams, ofType, placeBot, run } from './helpers';
 
 type HitEvent = SimEventOf<'hit'>;
 
@@ -73,7 +73,11 @@ describe('impact speed credits the striker, not the target', () => {
   });
 
   it('a standing swing at an 85 mph diver scores under 15 mph of impact and the stander takes nothing', () => {
-    const w = makeWorld(['strider', 'strider'], noGravityOrDrag);
+    // Mace only: the diver's body reaching the stander would otherwise score a boost-ram on it.
+    const w = makeWorld(['strider', 'strider'], (t) => {
+      noGravityOrDrag(t);
+      noRams(t);
+    });
     placeBot(w, 0, [0, 20, 0]); // stander
     placeBot(w, 1, [0, 20, -20], [0, 0, mph(85)]); // diver, never swings
     const preview: number[] = [];
@@ -357,7 +361,11 @@ interface DiveOpts {
 function contactTickDive(press: number, opts: DiveOpts = {}) {
   const [archA, archB] = opts.arch ?? ['valkyrie', 'strider'];
   const [vA, vB] = opts.speeds ?? [mph(70), 8];
-  const w = makeWorld([archA, archB], opts.tweak);
+  // Mace only: these dives end in a body collision, which would otherwise also score a boost-ram.
+  const w = makeWorld([archA, archB], (t) => {
+    noRams(t);
+    opts.tweak?.(t);
+  });
   placeBot(w, 0, [0, 20, 0], [0, 0, -vA]);
   placeBot(w, 1, [0, 20, -(opts.gap ?? 14)], [0, 0, vB]);
 

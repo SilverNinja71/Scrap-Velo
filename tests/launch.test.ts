@@ -6,7 +6,7 @@ import type { SimEventOf } from '../src/sim/events';
 import { latch } from '../src/sim/grapple';
 import { defaultTuning, type Tuning } from '../src/sim/tuning';
 import type { World, WorldSnapshot } from '../src/sim/world';
-import { makeWorld, ofType, placeBot, run } from './helpers';
+import { makeWorld, noRams, ofType, placeBot, run } from './helpers';
 
 type HitEvent = SimEventOf<'hit'>;
 
@@ -366,7 +366,11 @@ describe('shockwave', () => {
    * `afterWave` is the bystander's velocity one tick after the wave (its push has landed by then).
    */
   function shockwaveScene(bystanderInstability: number, setup?: (w: World) => void, ticks = 40) {
-    const w = makeWorld(['strider', 'strider', 'strider'], noGravityOrDrag);
+    // Mace only: the diver's body following its strike would otherwise also score a boost-ram.
+    const w = makeWorld(['strider', 'strider', 'strider'], (t) => {
+      noGravityOrDrag(t);
+      noRams(t);
+    });
     placeBot(w, 0, [0, 20, 0], [0, 0, -mph(90)]);
     placeBot(w, 1, [0, 20, -12]);
     placeBot(w, 2, [2.5, 20, -13.5]);
@@ -473,7 +477,10 @@ describe('the launched flag (barrier breaks and wall bounces)', () => {
   it('a hit past knockOffSpeed marks the target launched when its launch lands; a light tap and a clash push do not', () => {
     const ko = defaultTuning().combat.knockOffSpeed;
     // A dive at a bot at rest: a real launch.
-    const dive = makeWorld(['strider', 'strider'], noGravityOrDrag);
+    const dive = makeWorld(['strider', 'strider'], (t) => {
+      noGravityOrDrag(t);
+      noRams(t); // a mace dive: the diver's body would otherwise ram the target as well
+    });
     placeBot(dive, 0, [0, 20, 0], [0, 0, -mph(85)]);
     placeBot(dive, 1, [0, 20, -12]);
     let dove = false;

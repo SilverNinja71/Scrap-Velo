@@ -219,6 +219,7 @@ export function applyLaunch(w: World, bot: Bot): void {
   // swing) makes it a projectile that breaks barriers and bounces. Light taps and clash pushes do not,
   // however many of them add up in one freeze: a fast bot they nudge keeps flying on its own speed.
   if (bot.pendingLaunchKnock) bot.launched = true;
+  endBoost(bot);
   launch.set(0, 0, 0);
   bot.hasPendingLaunch = false;
   bot.pendingLaunchHit = false;
@@ -230,7 +231,15 @@ export function applyLaunch(w: World, bot: Bot): void {
 const launchVec = new Vector3();
 
 /** Lands a scored strike: Instability, hit-stop on both bots, the launch, knock-off and the hit event. */
-function applyHit(w: World, attacker: Bot, target: Bot, point: Vector3, out: HitOutcome, launchDir: Vector3): void {
+function applyHit(
+  w: World,
+  attacker: Bot,
+  target: Bot,
+  point: Vector3,
+  out: HitOutcome,
+  launchDir: Vector3,
+  source: 'mace' | 'ram',
+): void {
   const t = w.tuning;
   target.instability += out.instabilityGain;
   attacker.hitstop = Math.max(attacker.hitstop, out.hitstop);
@@ -242,10 +251,11 @@ function applyHit(w: World, attacker: Bot, target: Bot, point: Vector3, out: Hit
     target.mace.phase = 'recovery';
     target.mace.timer = t.combat.swingRecovery;
   }
-  attacker.mace.hitList.push(target.id);
+  if (source === 'mace') attacker.mace.hitList.push(target.id);
 
   w.emit({
     type: 'hit',
+    source,
     attacker: attacker.id,
     target: target.id,
     point: point.clone(),
@@ -256,7 +266,7 @@ function applyHit(w: World, attacker: Bot, target: Bot, point: Vector3, out: Hit
     knockback: out.knockback,
     hitstop: out.hitstop,
     shockwave: out.shockwave,
-    charge: attacker.mace.swingCharge,
+    charge: source === 'mace' ? attacker.mace.swingCharge : 0,
   });
 }
 
@@ -355,8 +365,11 @@ const clashPairs: { a: Bot; b: Bot }[] = [];
 
 function clashPush(w: World, bot: Bot, away: Vector3, sign: number): void {
   const c = w.tuning.combat;
-  bot.mace.phase = 'recovery';
-  bot.mace.timer = c.swingRecovery;
+  // A mace clash ends both swings; a boost-clash leaves an idle mace alone.
+  if (bot.mace.phase === 'swing' || bot.mace.phase === 'charging') {
+    bot.mace.phase = 'recovery';
+    bot.mace.timer = c.swingRecovery;
+  }
   bot.hitstop = Math.max(bot.hitstop, c.clashHitstop);
   clashVec.copy(away).multiplyScalar((sign * c.clashPush) / Math.sqrt(profileOf(bot).mass));
   clashVec.y += 4;
@@ -399,7 +412,7 @@ function checkClashes(w: World): void {
     dir.normalize();
     clashPush(w, A, dir, 1);
     clashPush(w, B, dir, -1);
-    w.emit({ type: 'clash', a: A.id, b: B.id, point: mid.clone(), hitstop: c.clashHitstop });
+    w.emit({ type: 'clash', a: A.id, b: B.id, point: mid.clone(), hitstop: c.clashHitstop, ram: false });
   }
 }
 
@@ -537,7 +550,7 @@ export function resolveMaceContacts(w: World, body?: BodyContacts): void {
     const A = c.attacker;
     const B = c.target;
     if (c.kind === 'invulnerable') A.mace.hitList.push(B.id);
-    else if (c.kind === 'hit') applyHit(w, A, B, c.point, c.out!, c.dir);
+    else if (c.kind === 'hit') applyHit(w, A, B, c.point, c.out!, c.dir, 'mace');
     else {
       applyParry(w, A, B, c.point, c.recoil);
       // The parry ended this swing: its later contacts this tick never happen.
@@ -548,6 +561,254 @@ export function resolveMaceContacts(w: World, body?: BodyContacts): void {
   for (let k = 0; k < count; k++) {
     const c = contacts[k];
     if (!c.dropped && c.kind === 'hit' && c.out!.shockwave) shockwave(w, c.attacker, c.target, c.point);
+  }
+}
+
+// ---------------------------------------------------------------- boost-ram
+
+/**
+ * One pair of bodies that touched this tick, recorded by World.collideBots before it pushes them apart.
+ * Per-tick scratch owned by the World (records are reused), never part of a snapshot.
+ */
+export interface BodyPair {
+  a: Bot;
+  b: Bot;
+  /** Unit contact normal, from a to b. */
+  n: Vector3;
+  /** Contact point (on a's surface, toward b). */
+  point: Vector3;
+  /** When within the tick the bodies met (0..1; 0 if they already overlapped). */
+  met: number;
+}
+
+export interface BodyPairs {
+  count: number;
+  list: BodyPair[];
+}
+
+/** A ram found by the pass, scored from the state before any of the pass lands. */
+interface RamContact {
+  kind: 'hit' | 'clash';
+  attacker: Bot;
+  target: Bot;
+  met: number;
+  point: Vector3;
+  /** Clash: unit direction from target to attacker. Hit: launch direction. */
+  dir: Vector3;
+  out: HitOutcome;
+  /** Hit: the target was not frozen when the pass began, so its bump is undone (read before any ram lands). */
+  resetVel: boolean;
+}
+
+const rams: RamContact[] = [];
+const vRelRam = new Vector3();
+
+/** A zeroed outcome to pass to computeRam (callers that run every tick keep one). */
+export function blankOutcome(): HitOutcome {
+  return { speedMph: 0, instabilityGain: 0, knockback: 0, hitstop: 0, hitstun: 0, shockwave: false };
+}
+
+/**
+ * A boost-ram's outcome (pure; exported for tests, AI and HUD previews). `own` is the rammer's speed into
+ * the target along the contact normal (m/s) and `theirs` the target's speed toward the rammer (negative
+ * when fleeing). As with the mace, the rammer's own speed is the weapon: an oncoming target adds only
+ * `targetSpeedCredit` of its speed, a fleeing one takes its full speed off. The open quick-boost window adds
+ * `ramBoostBonusMph`. Then the mace formulas (computeHit) for Instability, knockback and hit-stun, with the
+ * rammer's ramMult in place of the mace multipliers and no charge. Hit-stop has its own 20–60 ms ramp (capped
+ * at ramHitstopMax), which a punchier build (hitstopMult) only steepens: it reaches the cap at
+ * 80 / sqrt(hitstopMult) mph.
+ */
+export function computeRam(t: Tuning, rammer: Bot, target: Bot, own: number, theirs: number, out: HitOutcome = blankOutcome()): HitOutcome {
+  const c = t.combat;
+  const pa = profileOf(rammer);
+  const pb = profileOf(target);
+  const impact = ramImpact(c, own, theirs);
+  const speedMph = toMph(impact) + (rammer.boostTime > 0 ? c.ramBoostBonusMph : 0);
+  const minimal = speedMph < c.minimalHitMph;
+  let gain = minimal
+    ? (c.minimalHitInstability * speedMph) / c.minimalHitMph
+    : c.instabilityScale * Math.pow(speedMph / 10, c.instabilityExponent);
+  gain *= pa.ramMult;
+  const growth = 1 + ((target.instability + gain) / 100) * c.knockbackGrowth;
+  let kb = (c.knockbackBase + c.knockbackPerMph * speedMph) * growth * pa.ramMult * pb.knockbackTaken;
+  if (minimal) kb = Math.min(kb, c.minimalKnockbackMax * growth);
+  kb = Math.min(kb, HARD_SPEED_CAP);
+  out.speedMph = speedMph;
+  out.instabilityGain = gain;
+  out.knockback = kb;
+  // 20–60 ms (Game Feel: light hits 20 ms, heavy 80+ mph boost-rams 60 ms; a clash's 80 ms stays longer). A
+  // punchier build only steepens the ramp.
+  out.hitstop = Math.min(
+    c.ramHitstopMax,
+    Math.max(c.hitstopMin, ((c.hitstopAt80Mph * speedMph) / 80) * Math.sqrt(pa.hitstopMult)),
+  );
+  out.hitstun = Math.min(c.hitstunMax, kb * c.hitstunPerMps);
+  out.shockwave = speedMph >= c.shockwaveMph;
+  return out;
+}
+
+/** Launch direction of a ram: mostly along the rammer's velocity relative to the target, lifted unless a spike. */
+function ramLaunchDirection(t: Tuning, n: Vector3, vA: Vector3, vB: Vector3, out: Vector3): Vector3 {
+  vRelRam.subVectors(vA, vB);
+  if (vRelRam.lengthSq() > 1e-6) vRelRam.normalize();
+  else vRelRam.copy(n);
+  out.copy(vRelRam).multiplyScalar(0.7).addScaledVector(n, 0.3);
+  if (out.lengthSq() < 1e-6) out.copy(n);
+  out.normalize();
+  if (out.y > t.combat.spikeThresholdY) {
+    out.y += t.combat.launchLift;
+    out.normalize();
+  }
+  return out;
+}
+
+function addRam(count: number, kind: 'hit' | 'clash', attacker: Bot, target: Bot, pair: BodyPair): RamContact {
+  let r = rams[count];
+  if (!r) {
+    r = { kind, attacker, target, met: 0, point: new Vector3(), dir: new Vector3(), out: blankOutcome(), resetVel: false };
+    rams[count] = r;
+  }
+  r.kind = kind;
+  r.attacker = attacker;
+  r.target = target;
+  r.met = pair.met;
+  r.point.copy(pair.point);
+  return r;
+}
+
+/** Order within the tick: when the bodies met, then attacker id, then target id. */
+function ramBefore(x: RamContact, y: RamContact): boolean {
+  if (x.met !== y.met) return x.met < y.met;
+  if (x.attacker.id !== y.attacker.id) return x.attacker.id < y.attacker.id;
+  return x.target.id < y.target.id;
+}
+
+/**
+ * The closing speed a ram scores (m/s): the rammer's own speed along the contact normal, plus
+ * targetSpeedCredit of a target driving into it, or less the speed of a target moving away.
+ */
+export function ramImpact(c: Tuning['combat'], own: number, theirs: number): number {
+  return Math.max(0, theirs >= 0 ? own + c.targetSpeedCredit * theirs : own + theirs);
+}
+
+/**
+ * Whether a bot driving in at `s` m/s along the contact normal can ram: off its ram cooldown, not in hit-stun
+ * and not launched (a thrown bot only bumps), at least ramMinSpeed, and either boosting (the window or the
+ * settle after it) or over-running: at least ramSpeedOverRun × its own top run speed. Running into a bot is
+ * only a bump.
+ */
+export function canRam(c: Tuning['combat'], bot: Bot, s: number): boolean {
+  if (bot.ramCooldown > 0 || bot.hitstun > 0 || bot.launched || s < c.ramMinSpeed) return false;
+  return bot.boostTime > 0 || bot.boostSettling || s >= c.ramSpeedOverRun * profileOf(bot).maxGroundSpeed;
+}
+
+/** A landed ram, a Boost-Clash or a launch ends a quick-boost: its window and the settle after it. */
+export function endBoost(bot: Bot): void {
+  bot.boostTime = 0;
+  bot.boostSettling = false;
+}
+
+/**
+ * Undoes a bot's bump in a Boost-Clash, as a launch does for a rammed bot: back to its pre-contact motion less
+ * the part along the contact normal `n`, so the clash push alone sends it away. Skipped for a bot an earlier
+ * clash of this tick already froze and reset (its pushes add up).
+ */
+function unbump(bot: Bot, n: Vector3, body: BodyContacts): void {
+  if (bot.hitstop > 0) return;
+  bot.vel.copy(body.velBefore[bot.id]);
+  bot.vel.addScaledVector(n, -bot.vel.dot(n));
+}
+
+/**
+ * The boost-ram pass (momentum is damage), right after World.collideBots. For every pair that touched, each
+ * bot's speed into the other along the normal is read from before the bump (`body.velBefore`; a bot in
+ * hit-stop counts as still), and canRam decides which of the two can ram: boosting (the window or the settle
+ * after it) or over-running, at `ramMinSpeed` or more, and not on `ramCooldown`, in hit-stun or still flying
+ * from a launch (`launched`: until it slows below wallBounceMinSpeed or is back on the ground no faster than
+ * launchSpentRunFactor × its run speed, self-propels, catches a rail or respawns). A pair where neither can
+ * ram only bumps. When both can and the slower is at least `ramClashRatio` of the faster, it is a head-on
+ * Boost-Clash: both freeze 80 ms and bounce apart, like two maces meeting. Otherwise the bot that can ram (the
+ * faster, if both can) rams the other, unless ramImpact is under `ramMinImpact`: computeRam's Instability,
+ * hit-stop on both, a launch along the impact and kill credit; the target's velocity goes back to what it was
+ * before the bump, so the launch alone decides how it flies (as for a mace hit). A bot that cannot ram can
+ * still be rammed: a bot thrown into a bystander only bumps it, so a ram's Instability and kill credit always
+ * go to the bot that drove in. An invulnerable target is skipped.
+ * Like the mace pass, every ram is scored before any lands, then they land in the order the bodies met
+ * (ties by attacker then target id), then shockwaves go off: no outcome depends on bot ids. Whether a target's
+ * bump is undone is also decided when scoring, so it does not depend on which ram lands first.
+ */
+export function resolveRamContacts(w: World, pairs: BodyPairs, body: BodyContacts): void {
+  const t = w.tuning;
+  const c = t.combat;
+  let count = 0;
+  for (let k = 0; k < pairs.count; k++) {
+    const p = pairs.list[k];
+    const A = p.a;
+    const B = p.b;
+    const vA = body.velBefore[A.id];
+    const vB = body.velBefore[B.id];
+    const sA = A.hitstop > 0 ? 0 : vA.dot(p.n);
+    const sB = B.hitstop > 0 ? 0 : -vB.dot(p.n);
+    const canA = canRam(c, A, sA);
+    const canB = canRam(c, B, sB);
+    if (!canA && !canB) continue;
+    if (canA && canB && Math.min(sA, sB) >= c.ramClashRatio * Math.max(sA, sB)) {
+      const r = addRam(count++, 'clash', A, B, p);
+      r.dir.copy(p.n).negate(); // from B toward A
+      continue;
+    }
+    const aRams = canA && (!canB || sA >= sB);
+    const attacker = aRams ? A : B;
+    const target = aRams ? B : A;
+    if (target.invuln > 0) continue;
+    const own = aRams ? sA : sB;
+    const theirs = aRams ? sB : sA;
+    // A near-zero closing speed (catching up with a bot fleeing almost as fast) is only a bump.
+    if (ramImpact(c, own, theirs) < c.ramMinImpact) continue;
+    const r = addRam(count++, 'hit', attacker, target, p);
+    r.resetVel = target.hitstop <= 0;
+    computeRam(t, attacker, target, own, theirs, r.out);
+    // Normal from the rammer toward the target.
+    a.copy(p.n);
+    if (!aRams) a.negate();
+    const vAtt = attacker.hitstop > 0 ? b.set(0, 0, 0) : b.copy(body.velBefore[attacker.id]);
+    const vTar = target.hitstop > 0 ? toT.set(0, 0, 0) : toT.copy(body.velBefore[target.id]);
+    ramLaunchDirection(t, a, vAtt, vTar, r.dir);
+  }
+  if (count === 0) return;
+
+  for (let i = 1; i < count; i++) {
+    const r = rams[i];
+    let j = i - 1;
+    for (; j >= 0 && ramBefore(r, rams[j]); j--) rams[j + 1] = rams[j];
+    rams[j + 1] = r;
+  }
+
+  for (let k = 0; k < count; k++) {
+    const r = rams[k];
+    if (r.kind === 'clash') {
+      unbump(r.attacker, r.dir, body);
+      unbump(r.target, r.dir, body);
+      clashPush(w, r.attacker, r.dir, 1);
+      clashPush(w, r.target, r.dir, -1);
+      r.attacker.ramCooldown = r.target.ramCooldown = c.ramCooldown;
+      endBoost(r.attacker);
+      endBoost(r.target);
+      mid.addVectors(r.attacker.pos, r.target.pos).multiplyScalar(0.5);
+      w.emit({ type: 'clash', a: r.attacker.id, b: r.target.id, point: mid.clone(), hitstop: c.clashHitstop, ram: true });
+      continue;
+    }
+    // The launch replaces the bump: the target flies from its pre-contact motion plus the launch.
+    if (r.resetVel) r.target.vel.copy(body.velBefore[r.target.id]);
+    applyHit(w, r.attacker, r.target, r.point, r.out, r.dir, 'ram');
+    r.attacker.ramCooldown = c.ramCooldown;
+    endBoost(r.attacker);
+    endBoost(r.target);
+  }
+
+  for (let k = 0; k < count; k++) {
+    const r = rams[k];
+    if (r.kind === 'hit' && r.out.shockwave) shockwave(w, r.attacker, r.target, r.point);
   }
 }
 

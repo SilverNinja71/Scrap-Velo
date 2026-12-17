@@ -1,4 +1,4 @@
-import { GAMEPAD_ACTIONS, GAMEPAD_REEL_IN, KEYBOARD, PAD, type Action } from './bindings';
+import { GAMEPAD_ACTIONS, KEYBOARD } from './bindings';
 
 /** One frame of raw player input, device-agnostic. */
 export interface PlayerInput {
@@ -8,20 +8,16 @@ export interface PlayerInput {
   /** Camera look deltas in radians for this frame. */
   lookYaw: number;
   lookPitch: number;
+  /** Space / A: jump, air-jump, hold to climb. */
   jet: boolean;
-  dash: boolean;
-  grapple: boolean;
-  /** +1 reel in .. -1 pay out (analog on gamepad). */
-  reel: number;
-  mace: boolean;
-  defense: boolean;
-  dodge: boolean;
+  /** Shift / B: quick-boost dash. */
+  boost: boolean;
   /** Edge: toggle soft target lock this frame. */
   lockPressed: boolean;
   device: 'kbm' | 'pad';
 }
 
-const BUTTON_ACTIONS: Action[] = ['jet', 'dash', 'grapple', 'mace', 'defense', 'dodge'];
+const BUTTON_ACTIONS: ('jet' | 'boost')[] = ['jet', 'boost'];
 
 export interface InputSettings {
   mouseSensitivity: number;
@@ -44,8 +40,6 @@ export class InputManager {
   private lockTap = false;
   private mouseDX = 0;
   private mouseDY = 0;
-  private wheel = 0;
-  private wheelTimer = 0;
   private lastPadButtons: boolean[] = [];
   private device: 'kbm' | 'pad' = 'kbm';
   /** Keys the game shell listens to (help, debug, reset...). */
@@ -60,7 +54,6 @@ export class InputManager {
     element.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('mousemove', this.onMouseMove);
-    element.addEventListener('wheel', this.onWheel, { passive: false });
     element.addEventListener('contextmenu', (e) => e.preventDefault());
     // No release arrives once focus is gone, so let go of everything.
     window.addEventListener('blur', this.releaseAll);
@@ -102,13 +95,15 @@ export class InputManager {
 
   private onKeyDown = (e: KeyboardEvent) => {
     // Browser and OS shortcuts (Ctrl+R, Ctrl+1, Cmd+W, Alt+F ...) are not game input: leave them to the
-    // browser. Shift is not checked because it is the dodge key.
+    // browser. Shift is not checked because it is the quick-boost key.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Space, Tab and the arrows are game keys: the browser must not scroll or move focus on them, auto-repeats
+    // included (a held Tab would otherwise walk focus into the tuning panel).
+    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat) {
       // A key first pressed under a modifier only reaches us as auto-repeats once the modifier is let go:
       // take it as held now. Keys already held, and UI keys (which never repeat), are ignored.
       if (this.down.has(e.code) || this.uiHandlers.has(e.code)) return;
-      if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
       this.press(e.code);
       return;
     }
@@ -118,7 +113,6 @@ export class InputManager {
       e.preventDefault();
       return;
     }
-    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
     this.press(e.code);
   };
 
@@ -155,12 +149,6 @@ export class InputManager {
     this.device = 'kbm';
   };
 
-  private onWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    this.wheel = -Math.sign(e.deltaY);
-    this.wheelTimer = 0.12;
-  };
-
   private held(codes: string[]): boolean {
     return codes.some((c) => this.down.has(c) || this.latched.has(c));
   }
@@ -195,19 +183,10 @@ export class InputManager {
       lookYaw: -this.mouseDX * s.mouseSensitivity,
       lookPitch: -this.mouseDY * s.mouseSensitivity * (s.invertY ? -1 : 1),
       jet: this.held(k.actions.jet),
-      dash: this.held(k.actions.dash),
-      grapple: this.held(k.actions.grapple),
-      reel: (this.held(k.actions.reelIn) ? 1 : 0) - (this.held(k.actions.reelOut) ? 1 : 0),
-      mace: this.held(k.actions.mace),
-      defense: this.held(k.actions.defense),
-      dodge: this.held(k.actions.dodge),
+      boost: this.held(k.actions.boost),
       lockPressed: this.lockTap,
       device: this.device,
     };
-    if (this.wheelTimer > 0) {
-      this.wheelTimer -= dt;
-      if (out.reel === 0) out.reel = this.wheel;
-    }
 
     const pad = this.readPad();
     if (pad) {
@@ -232,12 +211,7 @@ export class InputManager {
       const curve = (v: number) => v * v * v * 0.6 + v * 0.4;
       out.lookYaw += -curve(rx) * s.stickSensitivity * dt;
       out.lookPitch += -curve(ry) * s.stickSensitivity * 0.7 * dt * (s.invertY ? -1 : 1);
-      for (const a of BUTTON_ACTIONS) {
-        if (btn(GAMEPAD_ACTIONS[a as keyof typeof GAMEPAD_ACTIONS])) out[a as 'jet'] = true;
-      }
-      const lt = pad.buttons[GAMEPAD_REEL_IN]?.value ?? 0;
-      if (lt > 0.1) out.reel = Math.max(out.reel, lt);
-      if (btn(PAD.DPAD_DOWN)) out.reel = -1;
+      for (const a of BUTTON_ACTIONS) if (btn(GAMEPAD_ACTIONS[a])) out[a] = true;
       const r3 = btn(GAMEPAD_ACTIONS.lock);
       if (r3 && !this.lastPadButtons[GAMEPAD_ACTIONS.lock]) out.lockPressed = true;
       this.lastPadButtons = pad.buttons.map((b) => b.pressed);

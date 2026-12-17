@@ -25,6 +25,8 @@ export type SimEvent =
   | { type: 'maceSwing'; bot: number; charge: number }
   | {
       type: 'hit';
+      /** What landed it: a boost-ram (body contact) or the (unbound) kinetic mace. */
+      source: 'ram' | 'mace';
       attacker: number;
       target: number;
       point: Vector3;
@@ -46,11 +48,13 @@ export type SimEvent =
       charge: number;
     }
   | { type: 'shockwave'; source: number; point: Vector3; radius: number; affected: number[] }
-  | { type: 'clash'; a: number; b: number; point: Vector3; hitstop: number }
+  /** Two live mace swings meeting, or two bots boost-ramming head-on (`ram`): both freeze and bounce apart. */
+  | { type: 'clash'; a: number; b: number; point: Vector3; hitstop: number; ram: boolean }
   | { type: 'parry'; defender: number; attacker: number; point: Vector3 }
   | { type: 'parryWhiff'; bot: number }
   | { type: 'cableSnap'; defender: number; attacker: number; point: Vector3 }
-  | { type: 'jet'; bot: number; kind: 'jump' | 'burst' | 'dash' }
+  /** Thrusters: a ground jump, an air-jump burst, a Shift quick-boost, or the (unbound) dash along aim. */
+  | { type: 'jet'; bot: number; kind: 'jump' | 'burst' | 'boost' | 'dash' }
   | { type: 'dodge'; bot: number; dir: Vector3 }
   | { type: 'overheat'; bot: number }
   | { type: 'overheatRecover'; bot: number }

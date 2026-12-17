@@ -136,5 +136,15 @@ describe('Section 3 arena switcher, disposal & modular plate shear', () => {
     bot.instability = 60;
     view.update(bot, 1, 1 / 60, renderPosOf);
     expect(stages).toEqual([1, 2, 3, 1]);
+
+    // One heavy hit can cross several stages at once: the hook fires for each stage crossed, in order.
+    bot.instability = 170;
+    view.update(bot, 1, 1 / 60, renderPosOf);
+    expect(stages).toEqual([1, 2, 3, 1, 2, 3]);
+    bot.instability = 0;
+    view.update(bot, 1, 1 / 60, renderPosOf);
+    bot.instability = 120;
+    view.update(bot, 1, 1 / 60, renderPosOf);
+    expect(stages).toEqual([1, 2, 3, 1, 2, 3, 1, 2]);
   });
 });

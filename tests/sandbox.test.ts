@@ -33,24 +33,24 @@ describe('sandbox respawns (sandbox-stale-respawn)', () => {
     expect(sb.world.bots[0].out).toBe(false);
   });
 
-  it('switching your chassis during the wait respawns you once, with no snap-back later', () => {
+  it('switching your build during the wait respawns you once, with no snap-back later', () => {
     const sb = new Sandbox();
     sb.behavior = 'idle';
     ringOut(sb, 0);
     tick(sb, 10);
-    sb.setPlayerArchetype('anvil');
+    sb.setPlayerBuild('anvil');
     expect(sb.world.bots[0].out).toBe(false);
     const respawn = vi.spyOn(sb.world, 'respawnBot');
     tick(sb, wait());
     expect(respawn).not.toHaveBeenCalled();
   });
 
-  it('the same holds for a dummy chassis switch', () => {
+  it('the same holds for a dummy build switch', () => {
     const sb = new Sandbox();
     sb.behavior = 'idle';
     ringOut(sb, 1);
     tick(sb, 10);
-    sb.setDummyArchetype(0, 'valkyrie');
+    sb.setDummyBuild(0, 'valkyrie');
     const respawn = vi.spyOn(sb.world, 'respawnBot');
     tick(sb, wait());
     expect(respawn).not.toHaveBeenCalled();

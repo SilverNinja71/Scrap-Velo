@@ -10,7 +10,8 @@ import type { World } from '../sim/world';
 /**
  * Turns raw device input + camera into a BotIntent: camera-relative thrust,
  * and an aim direction that points from the bot's muzzle at whatever is under
- * the reticle (so third-person aim converges on the crosshair).
+ * the reticle (so third-person aim converges on the crosshair, and a quick-boost
+ * with no stick drives at it).
  */
 export class PlayerController {
   private fwd = new Vector3();
@@ -53,12 +54,11 @@ export class PlayerController {
     out.aim.normalize();
 
     out.jet = input.jet;
-    out.dash = input.dash;
-    out.grapple = input.grapple;
-    out.reel = input.reel;
-    out.mace = input.mace;
-    out.defense = input.defense;
-    out.dodge = input.dodge;
+    out.boost = input.boost;
+    // Unbound in Phase 1 (no swinging): nothing the player does reaches the dash along aim, the grapple and
+    // its winch, the mace, the parry / EMP or the Air-Brake Dodge.
+    out.dash = out.grapple = out.mace = out.defense = out.dodge = false;
+    out.reel = 0;
     out.lockTarget = this.rig.lockTarget;
   }
 }

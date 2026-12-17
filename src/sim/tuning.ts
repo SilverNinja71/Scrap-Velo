@@ -21,15 +21,63 @@ export interface Tuning {
     jumpHeat: number;
     jetBurstUp: number;
     jetBurstSide: number;
+    /** Heat % of the one air-jump (jet burst) a bot gets per airtime. */
     jetBurstHeat: number;
-    jetHoldAccel: number;
+    /**
+     * Holding Space in the air climbs at this speed (m/s, times the chassis jetMult), not faster: the thrust
+     * (jetClimbAccel) only works until the climb speed is reached, then holds it.
+     */
+    jetClimbSpeed: number;
+    /** Thrust while climbing slower than jetClimbSpeed, or braking a fall (m/s², times jetMult). */
+    jetClimbAccel: number;
     jetHoldHeatPerSec: number;
     /** Hold the jet this long after a burst before sustained thrust kicks in. */
     jetHoldDelay: number;
+    /**
+     * Thin air under the ceiling: thruster lift (the climb, the air-jump and a boost's upward part) fades out
+     * from this far below the arena's ceilingY (m) ...
+     */
+    thinAirStart: number;
+    /** ... to nothing this far below it, so only a launch can carry a bot out of the top. */
+    thinAirEnd: number;
     dashSpeed: number;
     dashMinSpeedAlongAim: number;
     dashHeat: number;
     dashCooldown: number;
+    /**
+     * Quick-boost (Shift): velocity along the boost direction is raised to at least this (m/s), times the
+     * chassis boostMult. The direction is the stick (tilted up by boostClimb if Space is pressed with it), the
+     * soft-lock target's lead point (locked, with the stick neutral or toward the target), or else the aim.
+     */
+    boostSpeed: number;
+    /** Heat % per quick-boost, flat (not scaled by the chassis heat ceiling): four boosts from cold stall you. */
+    boostHeat: number;
+    boostCooldown: number;
+    /**
+     * A press made up to this long (s) before the cooldown ends fires as it ends (a fast double-tap, or a
+     * press made during a hit-stop, which the cooldown waits out) instead of being lost.
+     */
+    boostBuffer: number;
+    /** Seconds after a quick-boost with less drag and gravity, during which a ram counts as a boost-ram. */
+    boostWindow: number;
+    /** Share of the velocity across the boost direction that a quick-boost keeps (the rest snaps to it). */
+    boostKeepPerp: number;
+    /** Upward tilt of a stick boost when Space is pressed on the same tick (0 = flat, 1 = 45°). */
+    boostClimb: number;
+    /** Gravity scale inside the boost window. */
+    boostGravityScale: number;
+    /** Air drag scale inside the boost window (there is no ground skid in it), so the burst carries. */
+    boostDragScale: number;
+    /** After the window, the burst settles back to cruise speed at this rate (m/s², along the boost) ... */
+    boostSettle: number;
+    /** ... cruise being this share of the chassis' top run speed: a boost is a burst, not a launch. */
+    boostCruiseOverRun: number;
+    /** A soft-locked boost aims at the target's lead point within this range (m) ... */
+    boostLockRange: number;
+    /** ... when the stick is neutral or within this angle (°) of the bearing to the target. */
+    boostLockConeDeg: number;
+    /** Share of the gravity drop over the lead time that a locked boost aims above the target. */
+    boostLockGravComp: number;
     /** Reduced control during hit-stun (fraction of normal air accel). */
     hitstunControl: number;
   };
@@ -150,6 +198,23 @@ export interface Tuning {
      * bounces off walls. A real launch skidding along the floor faster than that stays launched.
      */
     launchSpentRunFactor: number;
+    /**
+     * Boost-ram: two bodies touching where one drives into the other at least this fast (m/s, along the
+     * contact normal) can score a hit from the rammer's momentum (combat.ts resolveRamContacts) ...
+     */
+    ramMinSpeed: number;
+    /** ... if it is boosting (window or settle) or going this many times its top run speed (running is a bump) ... */
+    ramSpeedOverRun: number;
+    /** ... and the impact speed (closing speed, see computeRam) is at least this (m/s). */
+    ramMinImpact: number;
+    /** Longest hit-stop a ram freezes for (Game Feel spec: 60 ms for heavy 80+ mph rams; clashes 80 ms). */
+    ramHitstopMax: number;
+    /** Extra impact speed (mph) while the rammer's quick-boost window is open. */
+    ramBoostBonusMph: number;
+    /** After a ram or a boost-clash, the bot cannot ram again for this long (s). */
+    ramCooldown: number;
+    /** Both bots driving in at >= this share of the faster one's speed is a head-on Boost-Clash. */
+    ramClashRatio: number;
   };
   defense: {
     parryWindow: number;
@@ -215,13 +280,30 @@ export function defaultTuning(): Tuning {
       jetBurstUp: 9,
       jetBurstSide: 8,
       jetBurstHeat: 14,
-      jetHoldAccel: 30,
-      jetHoldHeatPerSec: 28,
+      jetClimbSpeed: 14,
+      jetClimbAccel: 60,
+      jetHoldHeatPerSec: 24,
       jetHoldDelay: 0.18,
+      thinAirStart: 30,
+      thinAirEnd: 10,
       dashSpeed: 18,
       dashMinSpeedAlongAim: 24,
       dashHeat: 16,
       dashCooldown: 0.35,
+      boostSpeed: 30,
+      boostHeat: 25,
+      boostCooldown: 0.3,
+      boostBuffer: 0.15,
+      boostWindow: 0.35,
+      boostKeepPerp: 0.6,
+      boostClimb: 0.6,
+      boostGravityScale: 0.1,
+      boostDragScale: 0.35,
+      boostSettle: 30,
+      boostCruiseOverRun: 1.1,
+      boostLockRange: 60,
+      boostLockConeDeg: 60,
+      boostLockGravComp: 0.6,
       hitstunControl: 0.2,
     },
     grapple: {
@@ -261,7 +343,7 @@ export function defaultTuning(): Tuning {
       launchLift: 0.35,
       spikeThresholdY: -0.6,
       hitstopAt80Mph: 0.06,
-      hitstopMin: 1 / 60,
+      hitstopMin: 0.02,
       hitstopMax: 0.12,
       hitstunPerMps: 0.012,
       hitstunMax: 0.8,
@@ -284,6 +366,13 @@ export function defaultTuning(): Tuning {
       wallBounceRestitution: 0.45,
       wallBounceMinSpeed: 12,
       launchSpentRunFactor: 1.1,
+      ramMinSpeed: 12,
+      ramSpeedOverRun: 1.265,
+      ramMinImpact: 8,
+      ramHitstopMax: 0.06,
+      ramBoostBonusMph: 10,
+      ramCooldown: 0.3,
+      ramClashRatio: 0.6,
     },
     defense: {
       parryWindow: 0.3,

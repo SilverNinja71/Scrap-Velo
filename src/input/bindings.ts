@@ -1,8 +1,12 @@
 /**
- * Controller-first bindings with full mouse & keyboard parity (Work split 1.3).
- * Kept as data so a rebinding screen can edit them later.
+ * Phase 1 bindings (Master Design §4 controls table), mouse & keyboard first with controller parity.
+ * Kept as data so the Phase 4 rebinding screen can edit them.
+ *
+ * No swinging: the magnetic grapple, its winch, the kinetic mace, the parry / EMP defence, the old dash along
+ * aim and the Air-Brake Dodge have no bindings. Their sim code stays (and keeps its tests) until Phase 2
+ * replaces them with arm weapons (Left / Right Click), the shoulder add-on (Q) and the Boost-Clash parry (E).
  */
-export type Action = 'jet' | 'dash' | 'grapple' | 'reelIn' | 'reelOut' | 'mace' | 'defense' | 'dodge' | 'lock';
+export type Action = 'jet' | 'boost' | 'lock';
 
 export interface KeyboardBindings {
   forward: string[];
@@ -20,14 +24,9 @@ export const KEYBOARD: KeyboardBindings = {
   right: ['KeyD', 'ArrowRight'],
   actions: {
     jet: ['Space'],
-    dash: ['KeyC'],
-    grapple: ['Mouse2'],
-    reelIn: ['KeyQ'],
-    reelOut: ['KeyE'],
-    mace: ['Mouse0'],
-    defense: ['KeyF'],
-    dodge: ['ShiftLeft', 'ShiftRight'],
-    lock: ['Mouse1', 'KeyT'],
+    // F is a second default: five Shift taps in a row raise the Windows Sticky Keys prompt (STICKY_KEYS_HINT).
+    boost: ['ShiftLeft', 'ShiftRight', 'KeyF'],
+    lock: ['Mouse1', 'Tab'],
   },
 };
 
@@ -51,19 +50,11 @@ export const PAD = {
   DPAD_RIGHT: 15,
 } as const;
 
-export const GAMEPAD_ACTIONS: Record<Exclude<Action, 'reelIn'>, number> = {
+export const GAMEPAD_ACTIONS: Record<Action, number> = {
   jet: PAD.A,
-  dodge: PAD.B,
-  dash: PAD.X,
-  defense: PAD.LB,
-  mace: PAD.RB,
-  grapple: PAD.RT,
-  reelOut: PAD.DPAD_DOWN,
+  boost: PAD.B,
   lock: PAD.R3,
 };
-
-/** LT is analog: its pressure is the reel-in rate. */
-export const GAMEPAD_REEL_IN = PAD.LT;
 
 export interface ControlHint {
   action: string;
@@ -72,14 +63,12 @@ export interface ControlHint {
 }
 
 export const CONTROL_HINTS: ControlHint[] = [
-  { action: 'Thrusters', pad: 'Left stick', kbm: 'W A S D' },
+  { action: 'Thrusters (bank into turns)', pad: 'Left stick', kbm: 'W A S D' },
   { action: 'Camera / aim', pad: 'Right stick', kbm: 'Mouse' },
-  { action: 'Jump-jets (hold to hover)', pad: 'A', kbm: 'Space' },
-  { action: 'Magnetic grapple (hold, release to slingshot)', pad: 'RT', kbm: 'Right mouse' },
-  { action: 'Reel in / pay out', pad: 'LT / D-pad down', kbm: 'Q / E or wheel' },
-  { action: 'Kinetic mace (hold to charge)', pad: 'RB', kbm: 'Left mouse' },
-  { action: 'Parry / EMP Cable-Snap', pad: 'LB', kbm: 'F' },
-  { action: 'Air-Brake Dodge', pad: 'B', kbm: 'Shift' },
-  { action: 'Thruster dash (dive)', pad: 'X', kbm: 'C' },
-  { action: 'Soft target lock', pad: 'R3', kbm: 'Middle mouse / T' },
+  { action: 'Jump / climb: tap to air-jump, hold to ascend', pad: 'A', kbm: 'Space' },
+  { action: 'Quick-boost dash (25% heat): ram at speed', pad: 'B', kbm: 'Shift / F' },
+  { action: 'Soft target lock (boost with no stick to dive at it)', pad: 'R3', kbm: 'Middle mouse / Tab' },
 ];
+
+/** Shown under the controls: the quick-boost is spammed, and Shift spam raises a focus-stealing OS prompt. */
+export const STICKY_KEYS_HINT = 'Windows: if a Sticky Keys prompt appears, choose No or turn off its shortcut (or boost with F).';

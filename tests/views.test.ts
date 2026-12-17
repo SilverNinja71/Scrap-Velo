@@ -2,6 +2,8 @@ import { BufferGeometry, Material, Mesh, Scene, Vector3, type Object3D } from 't
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BotView } from '../src/render/botView';
 import { BotViews } from '../src/render/botViews';
+import { presetById, type PaintScheme } from '../src/data/presets';
+import { Sandbox } from '../src/game/sandbox';
 import { DT, mph } from '../src/sim/constants';
 import type { SimEvent } from '../src/sim/events';
 import { cablePolyline } from '../src/sim/cableWrap';
@@ -78,6 +80,43 @@ describe('bot views (botview-dispose-leak)', () => {
     views.update(0, 1 / 60);
     expect(views.get(1)!.archetypeId).toBe('valkyrie');
     expect(views.get(0)!.archetypeId).toBe('strider');
+  });
+
+  it('a bot the sandbox did not build keeps one view, in its weight class\'s preset paint (not rebuilt every frame)', () => {
+    const sb = new Sandbox();
+    const scene = new Scene();
+    const shear = vi.fn();
+    const views = new BotViews(sb.world, scene, shear, (id) => sb.paintOf(id));
+    views.sync();
+    const id = sb.world.bots.length;
+    sb.world.addBot('anvil', 0); // from the console, or a game mode
+    views.update(0, 1 / 60);
+    const view = views.get(id)!;
+    expect(sb.paintOf(id)).toBeUndefined();
+    expect((view as unknown as { builtPaint: PaintScheme }).builtPaint).toBe(presetById('anvil')!.paint);
+    const geoDispose = vi.spyOn(BufferGeometry.prototype, 'dispose');
+    sb.world.bots[id].instability = 120;
+    for (let i = 0; i < 10; i++) views.update(0, 1 / 60);
+    expect(views.get(id)).toBe(view);
+    expect(geoDispose).not.toHaveBeenCalled();
+    expect(shear.mock.calls.map((c) => c[3])).toEqual([1, 2]); // the jump to 120 % crosses 50 and 100 %: each once
+  });
+
+  it('a view built for an already damaged bot shows its stage without bursting the plates again', () => {
+    const w = makeWorld(['strider']);
+    w.bots[0].instability = 160;
+    const shear = vi.fn();
+    const view = new BotView(w.bots[0], null, shear);
+    const scene = new Scene();
+    view.addTo(scene);
+    for (let i = 0; i < 5; i++) view.update(w.bots[0], 1, 1 / 60, () => null);
+    expect(shear).not.toHaveBeenCalled();
+    w.bots[0].instability = 0;
+    view.update(w.bots[0], 1, 1 / 60, () => null);
+    w.bots[0].instability = 60;
+    view.update(w.bots[0], 1, 1 / 60, () => null);
+    expect(shear).toHaveBeenCalledTimes(1); // a fresh crossing still bursts
+    view.dispose(scene);
   });
 });
 
@@ -210,5 +249,27 @@ describe('parry flash (flash-parry-dead-code)', () => {
     expect(opacities[parryTick + 1]).toBeGreaterThan(0.6);
     // Then it fades out.
     expect(shown[shown.length - 1]).toBe(false);
+  });
+});
+
+describe('the unbound mace stays out of sight (Phase 1: no swinging)', () => {
+  it('an idle mace shows neither its head nor its chain, and a swinging one shows both', () => {
+    const w = makeWorld(['strider']);
+    const bot = w.bots[0];
+    run(w, 10);
+    const scene = new Scene();
+    const view = new BotView(bot);
+    view.addTo(scene);
+    const parts = view as unknown as { maceHead: Mesh; chain: Mesh };
+    expect(bot.mace.phase).toBe('idle');
+    for (let i = 0; i < 3; i++) view.update(bot, 1, DT, () => null);
+    expect(parts.maceHead.visible).toBe(false);
+    expect(parts.chain.visible).toBe(false);
+    bot.mace.phase = 'swing';
+    bot.mace.pos.copy(bot.pos).add(new Vector3(2, 0, 0));
+    view.update(bot, 1, DT, () => null);
+    expect(parts.maceHead.visible).toBe(true);
+    expect(parts.chain.visible).toBe(true);
+    view.dispose(scene);
   });
 });

@@ -6,6 +6,14 @@ import { defaultTuning, type Tuning } from '../src/sim/tuning';
 import { World } from '../src/sim/world';
 import type { SimEvent } from '../src/sim/events';
 
+/**
+ * Bodies bump without boost-ramming (combat.ramMinSpeed = Infinity). For tests of the unbound Section 1
+ * mace: a dive's body reaching the target after its mace would otherwise also score a ram.
+ */
+export function noRams(t: Tuning): void {
+  t.combat.ramMinSpeed = Infinity;
+}
+
 export function makeWorld(archetypes: ArchetypeId[] = ['strider', 'strider'], tweak?: (t: Tuning) => void): World {
   const t = defaultTuning();
   tweak?.(t);
@@ -22,7 +30,7 @@ export function run(w: World, n: number, fn?: IntentFn): SimEvent[] {
   const events: SimEvent[] = [];
   for (let i = 0; i < n; i++) {
     for (const it of intents) {
-      it.jet = it.dash = it.grapple = it.mace = it.defense = it.dodge = false;
+      it.jet = it.boost = it.dash = it.grapple = it.mace = it.defense = it.dodge = false;
       it.reel = 0;
       it.move.set(0, 0, 0);
     }

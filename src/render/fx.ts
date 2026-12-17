@@ -19,6 +19,7 @@ import {
 } from 'three';
 import type { SimEvent } from '../sim/events';
 import type { World } from '../sim/world';
+import { heatBand, HEAT_BAND_COLOR } from './heatBands';
 import { chamferBox, GLOW, metal } from './materials';
 import { PALETTE } from './palette';
 
@@ -188,9 +189,12 @@ export class Fx {
     if (this.debris.instanceColor) this.debris.instanceColor.needsUpdate = true;
   }
 
-  /** Called by BotView when a chassis crosses 50%, 100%, or 150%+ Instability. */
+  /**
+   * Called by BotView when a chassis crosses 50%, 100%, or 150%+ Instability. Plates shear at 50 and 100 %
+   * (hull debris and warm sparks); 150 % sheds nothing (Game Feel spec: warning arcs), so it bursts hot sparks only.
+   */
   armorDebrisBurst(at: Vector3, dir: Vector3, hullColorHex: number, stage: 1 | 2 | 3): void {
-    const plateCount = stage === 3 ? 5 : 3;
+    const plateCount = stage === 3 ? 0 : 3;
     this.debrisBurst(at, dir, plateCount, hullColorHex);
     this.burst(at, dir, 22 + stage * 12, 12 + stage * 3, stage === 3 ? PALETTE.heatHot : PALETTE.heatWarm, 0.8);
   }
@@ -220,6 +224,16 @@ export class Fx {
         this.debrisBurst(e.point, this.back, 16, PALETTE.barrier);
         this.burst(e.point, this.back, 88, 22, 0xffa840);
         this.ring(e.point, 4.2, e.normal, PALETTE.safetyOrange);
+        break;
+      case 'jet':
+        if (e.kind === 'boost') {
+          // Quick-boost: an exhaust kick out the back, against the new heading, in the nozzles' heat band colour
+          // (the boost's own heat included). A boost that tips the bar into a stall kicks out alarm red.
+          const b = this.world.bots[e.bot];
+          this.back.copy(b.vel).normalize().negate();
+          const band = heatBand(b.heat, b.overheat);
+          this.burst(b.pos, this.back, 26, 11, HEAT_BAND_COLOR[band === 'stalled' ? 'hot' : band], 0.45);
+        }
         break;
       case 'wallImpact':
         this.burst(e.point, e.normal, Math.min(65, e.speedMph * 0.65), 11, 0xffd090, 0.8);
